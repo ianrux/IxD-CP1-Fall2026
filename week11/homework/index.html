@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GIXD-503: My Boy Buoy Can't Be Held by Ian Robinson | Natural Forces + p5.js</title>
+
+<!-- p5.js library -->
+<script src="https://cdn.jsdelivr.net/npm/p5@1.9.4/lib/p5.min.js"></script>
+
+<style>
+:root {
+  --ink: #1b2733;
+  --muted: #566573;
+  --sea: #2f6f9f;
+  --buoy: #d9772b;
+  --line: #d3dde4;
+  --bg: #f6f9fb;
+}
+
+* { box-sizing: border-box; }
+
+html, body { margin: 0; padding: 0; }
+
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font: 17px/1.65 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+main {
+  max-width: 860px;
+  margin: 0 auto;
+  padding: 40px 20px 80px;
+}
+
+h1, h2, h3 {
+  font-family: Georgia, "Times New Roman", serif;
+  font-weight: 500;
+  line-height: 1;
+  margin: 0;
+}
+
+h1 { font-size: clamp(2rem, 5vw, 3rem); margin-bottom: 12px; }
+h2 { font-size: 1.6rem; margin: 56px 0 12px; padding-top: 20px; border-top: 2px solid var(--sea); }
+h3 { font-size: 1.15rem; margin: 32px 0 6px; }
+
+p { margin: 0 0 14px; max-width: 68ch; }
+
+.lede { font-size: 1.2rem; color: var(--muted); max-width: 60ch; }
+
+code {
+  font: 0.88em ui-monospace, Menlo, Consolas, monospace;
+  background: #e6eef4;
+  padding: 1px 5px;
+  border-radius: 3px;
+}
+
+/* ---------- the live sketch ---------- */
+#stage { margin: 28px 0 8px; }
+
+#sketch-window {
+  background: #ebf5ff;
+  border: 2px solid var(--buoy);
+  line-height: 0;
+  max-width: 600px;
+}
+
+#sketch-window canvas {
+  width: 100% !important;  /* shrinks on small screens; p5 still maps the mouse correctly */
+  height: auto !important;
+  cursor: grab;
+  touch-action: none;
+}
+
+.controls {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px 18px;
+  max-width: 600px;
+  margin: 12px 0 6px;
+}
+
+.ctl div { font-size: 0.95rem; }
+
+.ctl input[type="range"] { width: 100%; accent-color: var(--buoy); }
+
+#c-arrows { grid-column: 1 / -1; font-size: 0.95rem; }
+#c-arrows input { accent-color: var(--buoy); }
+
+.note { font-size: 0.92rem; color: var(--muted); }
+
+/* ---------- text blocks ---------- */
+dl {
+  margin: 0 0 18px;
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 8px 18px;
+  max-width: 760px;
+}
+
+dt { font-weight: 700; }
+dd { margin: 0; }
+
+ul, ol { padding-left: 20px; max-width: 68ch; }
+li { margin-bottom: 6px; }
+
+.scroll { overflow-x: auto; max-width: 760px; }
+
+table { width: 100%; border-collapse: collapse; font-size: 0.92rem; margin: 8px 0 18px; }
+th, td { text-align: left; vertical-align: top; padding: 7px 10px; border-bottom: 1px solid var(--line); }
+th { font-weight: 700; border-bottom: 2px solid var(--line); }
+
+.sw {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  border-radius: 2px;
+  margin-right: 6px;
+  vertical-align: -1px;
+}
+
+footer { margin-top: 60px; font-size: 0.9rem; color: var(--muted); }
+
+@media (max-width: 560px) {
+  .controls { grid-template-columns: 1fr; }
+  dl { grid-template-columns: 1fr; gap: 2px 0; }
+  dd { margin-bottom: 10px; }
+}
+</style>
+</head>
+<body>
+<main>
+
+<h1>GIXD-503: My Boy Buoy Can't Be Held by Ian Robinson</h1>
+<p class="lede">A buoy floats on a wavy sea. Grab him, pull him under, and let go to watch the water launch him back up. Every force acting on him is a p5 vector.</p>
+
+<section id="stage" aria-label="Live buoy sketch">
+  <div id="sketch-window"></div>
+  <div class="controls">
+    <div class="ctl" id="c-density"></div>
+    <div class="ctl" id="c-wave"></div>
+    <div class="ctl" id="c-drag"></div>
+    <div class="ctl" id="c-arrows"></div>
+  </div>
+  <p class="note">Click and drag the orange body to grab him, then let go. The sliders change how hard the water pushes, how rough the waves are, and how much the water resists him. The key in the bottom left of the sketch explains the arrows.</p>
+</section>
+
+<h2>Intent</h2>
+<p>The assignment was to simulate a force of nature, so I picked buoyancy. I also considered moon tides and a tornado, but I had the most fun just grabbing a buoy and pulling it under, so I went with that.</p>
+<p>If you happen to look at the code you may see some random commentary I made during a caffeinated frenzy. It was just for me to understand as I went along but to explain the analogy: the buoy is "my boy," some forces hold him down, and we help him back up. Buoyancy is the support that lifts him. Gravity and drag keep him down. The waves are the rough road. The top of the canvas is a glass ceiling: an invisible limit he can't pass, even while you're holding him. Again the analogy is a way of explaining the code's purpose for future use, not the entire point of the piece.</p>
+
+<h2>The forces</h2>
+<p>Every force is a vector made with <code>createVector()</code> and added to the buoy's acceleration with <code>applyForce()</code>. Each frame, acceleration changes velocity, velocity changes position, and acceleration resets to zero so every force is recalculated fresh.</p>
+<dl>
+  <dt>Gravity</dt><dd><code>(0, 0.3)</code>. Always pulls him down. In my comments: "God stay keeping my boy down."</dd>
+  <dt>Buoyancy</dt><dd><code>(0, -0.6 × density × submerged)</code>. Pushes up, harder the deeper he is. "We bringing my boy back up."</dd>
+  <dt>Drag</dt><dd><code>velocity.copy().mult(-(0.01 + drag × submerged))</code>. The velocity flipped and scaled, so it always resists his motion, mostly underwater. "When my boy moving forward too fast they always throw more at him."</dd>
+  <dt>Wave push</dt><dd><code>(-slope × 0.2 × submerged, 0)</code>. Nudges him sideways, downhill along the wave. "Its never a smooth road to achievement."</dd>
+  <dt>The user</dt><dd>Grabbing him pauses the forces, and letting go throws him with the mouse's own velocity. "When we help they cant throw stuff at him."</dd>
+</dl>
+
+<h3>How they work together</h3>
+<ul>
+  <li><code>submerged()</code> returns how much of him is underwater, from 0 to 1, measured against the wavy surface. Buoyancy and drag both scale with it, so the water only acts when he's in it.</li>
+  <li>At rest, buoyancy equals gravity. The green and red arrows are the same length, which is what floating looks like as vectors.</li>
+  <li>Pull him deep and buoyancy grows past gravity, so he shoots up. Drag slows him down and makes the bobbing settle.</li>
+  <li>The water surface is a sine wave, <code>waterLevel + waveHeight × sin(x × 0.02 + frameCount × 0.05)</code>. Because <code>submerged()</code> measures against it, he rides the waves without any extra code.</li>
+</ul>
+
+<h3>Symbols</h3>
+<p>The arrows are color-coded: <span class="sw" style="background:red"></span>gravity, <span class="sw" style="background:limegreen"></span>buoyancy, <span class="sw" style="background:blue"></span>drag, and <span class="sw" style="background:gold"></span>wave push. The water is see-through, so the part of him that's underwater looks tinted. A splash shows when he falls in fast, and bubbles trail off him while he's underwater and moving. The buoy design comes from my own hand sketch: an orange body, an A-frame tower, and a blinking yellow light.</p>
+
+<h2>Process</h2>
+<p>I built the sketch one section at a time, testing each before moving on:</p>
+<ol>
+  <li><b>Setup.</b> Canvas, HSB color as in the lectures, sky, and see-through water.</li>
+  <li><b>Buoy class.</b> <code>buoy.js</code>, my version of the lecture's <code>particle.js</code>, with position, velocity and acceleration vectors.</li>
+  <li><b>Gravity.</b> Unlike the lecture particles, acceleration resets every frame, because buoyancy changes with depth.</li>
+  <li><b>Buoyancy.</b> I tuned <code>0.6</code> so he rests a little under half submerged. Without drag he bounced forever.</li>
+  <li><b>Drag.</b> I started at 0.3, but after testing it felt too harsh, so I lowered it to 0.1 for a more natural ocean bob.</li>
+  <li><b>Waves.</b> A moving sine wave, plus a push based on its slope.</li>
+  <li><b>Edges and glass ceiling.</b> The lecture 2 clamp fix: push him back to the edge, then flip his velocity. I first drew the ceiling as a frosted strip that glowed on impact, then removed the visuals and kept only the limit.</li>
+  <li><b>Mouse grab.</b> His velocity becomes <code>mouseX − pmouseX</code>, so letting go throws him.</li>
+  <li><b>Sliders.</b> Water push, wave height and water drag, read every frame.</li>
+  <li><b>Force arrows.</b> <code>drawArrow()</code> from the p5 reference, as in lecture 2, with a legend and a checkbox.</li>
+  <li><b>Splash and bubbles.</b> The lecture 1 particle system and its backwards <code>splice</code> loop. Mostly AI-written.</li>
+  <li><b>This page.</b> The canvas and controls use <code>.parent()</code> instead of <code>.position()</code> so they sit inside the page.</li>
+</ol>
+
+<h3>Debugging</h3>
+<p>Most of my bugs were typos, or forces that were calculated but never applied.</p>
+<div class="scroll">
+<table>
+  <thead><tr><th>Error or symptom</th><th>Cause</th><th>Lesson</th></tr></thead>
+  <tbody>
+    <tr><td><code>SyntaxError: Unexpected token '&lt;'</code></td><td>Pasted the HTML into <code>sketch.js</code></td><td>Each kind of code goes in its own file</td></tr>
+    <tr><td><code>Cannot read properties of undefined (reading 'applyForce')</code></td><td>Declared <code>buoy</code> and <code>gravity</code> but never created them</td><td><code>let</code> makes an empty box; <code>new</code> fills it</td></tr>
+    <tr><td><code>density is not defined</code></td><td>Declared it as <code>desnity</code></td><td>Check the spelling where a variable is created</td></tr>
+    <tr><td><code>...multi is not a function</code></td><td><code>.multi()</code> instead of <code>.mult()</code></td><td>"Not a function" means a wrong method name</td></tr>
+    <tr><td>He bounced back to his start height whatever the drag</td><td>Drag was never passed to <code>applyForce()</code></td><td>A force does nothing until it's applied</td></tr>
+    <tr><td><code>Cannot read properties of undefined (reading 'set')</code> on click</td><td>Typed <code>psoition</code></td><td>Bugs inside <code>if (dragging)</code> only show when you drag</td></tr>
+    <tr><td>Slider labels didn't show</td><td>The <code>.html()</code> lines weren't in <code>draw()</code></td><td><code>createDiv()</code> starts empty</td></tr>
+    <tr><td>Several errors at once</td><td><code>desnitySLider</code>, <code>.positon</code></td><td>JavaScript is case-sensitive</td></tr>
+    <tr><td>Arrows stretched across the whole canvas</td><td>Tiny forces scaled up 80–240× with no limit</td><td>Cap drawn vectors with <code>.limit(100)</code> on a copy</td></tr>
+    <tr><td>Sketch froze on the first splash</td><td>File named <code>partciles.js</code>, then missing from the folder</td><td>File names must match the <code>&lt;script src&gt;</code> exactly</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h2>Reflection</h2>
+<p>I aimed for realistic motion but kept the physics simple, and exaggerated only where it made the sketch easier to read or more fun. I tuned the forces by watching, not by real formulas: he rests a little under half submerged like a real buoy, and a few bobs settle him.</p>
+
+<h3>Where I exaggerated or simplified</h3>
+<ul>
+  <li>Buoyancy is a scaled number, not real fluid physics with volume and mass.</li>
+  <li>The arrows are scaled up 80×, and drag and wave push even more, so they're visible. Lengths compare within a force, not between forces, and every arrow is capped at 100 px.</li>
+  <li>The slider ranges go past realistic on purpose (waves up to 30 px, water push up to 2.5), though I lowered the drag slider's max from 0.5 to 0.15 to keep it believable.</li>
+  <li>The glass ceiling isn't physics. It's an invisible limit that fits the analogy.</li>
+</ul>
+
+<h3>Shortcuts that worked</h3>
+<ul>
+  <li>See-through water shows how deep he is without calculating which part is underwater.</li>
+  <li>One <code>submerged()</code> number drives both buoyancy and drag.</li>
+  <li>A sine wave and its slope give convincing bobbing and drifting without simulating real water.</li>
+  <li>Using the mouse's velocity as his velocity makes throwing work in one line.</li>
+  <li>Clamping before bouncing stopped him getting stuck in or passing through the edges.</li>
+</ul>
+<p>Next I'd try buoyancy based on his actual oval shape, or a tide that slowly raises and lowers the water.</p>
+
+<h2>AI use</h2>
+<p>I used Claude (an AI assistant) throughout this project, and heavily for the splash and bubbles, which it mostly wrote.</p>
+<ul>
+  <li><b>Sections 1–10:</b> Claude helped with the code one section at a time, based on the lectures. I took the time to try to understand each section, leading to my random analogies. I put it into the p5 editor, tested it, fixed the errors above, and tuned the values to further understand how each part was integral to the code.</li>
+  <li><b>Splash and bubbles:</b> mostly AI-written, adapted from the lecture 1 particle system.</li>
+  <li><b>This page:</b> Claude built the layout from our build log, styled after my earlier garden project page.</li>
+  <li><b>More of my own choices:</b> buoyancy over tides or a tornado, the buoy design from my hand sketch, the "my boy buoy" analogy, the invisible ceiling, removing the initial light rays, and lowering the drag after testing.</li>
+</ul>
+
+<footer>Built with <a href="https://p5js.org/">p5.js</a>, based on the class lectures on forces and vectors.</footer>
+</main>
+
+<!-- order matters: the classes must load before the sketch that uses them -->
+<script src="buoy.js"></script>
+<script src="particle.js"></script>
+<script src="sketch.js"></script>
+</body>
+</html>
