@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <title>Throw Hands</title>
+  <!-- fonts: chunky Flash-style titles + a friendly body font -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Luckiest+Guy&family=Nunito:wght@700;800;900&display=swap" rel="stylesheet">
+  <!-- p5.js 1.x (ml5's handPose uses preload(), which p5 2.x removed) -->
+  <script src="https://cdn.jsdelivr.net/npm/p5@1.11.3/lib/p5.min.js"></script>
+  <!-- ml5.js for hand tracking -->
+  <script src="https://unpkg.com/ml5@1/dist/ml5.min.js"></script>
+  <!-- PeerJS: connects the two players' browsers directly (free public matchmaking server) -->
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <style>
+    html, body { margin: 0; padding: 0; height: 100%; background: #111; color: #1B1F3B; font-family: Nunito, system-ui, sans-serif;
+                 overscroll-behavior: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; overflow: hidden; }
+    body { display: flex; align-items: center; justify-content: center; }
+    /* fit the 16:9 ring to any screen, keeping its shape */
+    canvas { display: block; touch-action: none; width: auto !important; height: auto !important; max-width: 100vw; max-height: 100vh; }
+
+    /* ---------- pop-ups ---------- */
+    .modal { display: none; position: fixed; inset: 0; z-index: 20; background: rgba(27,31,59,0.62); align-items: center; justify-content: center; padding: 16px; }
+    .modal.open { display: flex; }
+    .card { width: min(560px, 100%); max-height: calc(100vh - 32px); overflow: auto; background: #fff; border: 6px solid #1B1F3B; border-radius: 26px; box-shadow: 0 10px 0 #1B1F3B; }
+    .card header { background: #1B1F3B; color: #fff; display: flex; align-items: center; justify-content: space-between; padding: 12px 16px 8px 26px; }
+    .card h2 { margin: 0; font: 34px 'Luckiest Guy', sans-serif; letter-spacing: 1px; }
+    .close { width: 44px; height: 44px; border-radius: 50%; border: 0; background: #fff; cursor: pointer; font: 900 22px Nunito, sans-serif; color: #1B1F3B; }
+    .body { padding: 22px 28px 26px; font-weight: 800; font-size: 16px; line-height: 1.45; }
+    .row { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+    .row .label { width: 84px; font: 30px 'Luckiest Guy', sans-serif; }
+    .btn { display: inline-flex; align-items: center; justify-content: center; height: 58px; padding: 0 24px; border: 4px solid #1B1F3B; border-radius: 14px;
+           box-shadow: 0 5px 0 #1B1F3B; cursor: pointer; font: 26px 'Luckiest Guy', sans-serif; color: #fff; }
+    :root { --red: #E8232E; --blue: #2F7BFF; --red-ink: #D0202E; --blue-ink: #1F5FD6; --red-fg: #fff; --blue-fg: #fff; }
+    /* corner colors follow the color-vision setting (set from sketch.js) */
+    .btn.red { background: linear-gradient(180deg, rgba(255,255,255,.35) 0%, rgba(255,255,255,0) 55%, rgba(0,0,0,.18) 100%), var(--red); color: var(--red-fg); }
+    .btn.blue { background: linear-gradient(180deg, rgba(255,255,255,.35) 0%, rgba(255,255,255,0) 55%, rgba(0,0,0,.18) 100%), var(--blue); color: var(--blue-fg); }
+    .opt input[type=radio] { width: 24px; height: 24px; }
+    .group { font: 20px 'Luckiest Guy', sans-serif; margin: 18px 0 2px; }
+    .swatch { display: inline-block; width: 16px; height: 16px; border-radius: 50%; border: 2px solid #1B1F3B; vertical-align: -2px; margin-left: 4px; }
+    .code { width: 160px; height: 58px; box-sizing: border-box; border: 4px solid #1B1F3B; border-radius: 14px; background: #FFF4C2;
+            display: flex; align-items: center; justify-content: center; font: 32px 'Luckiest Guy', sans-serif; letter-spacing: 8px; }
+    #codeBox { display: none; align-items: center; gap: 10px; }
+    .round { width: 52px; height: 52px; border-radius: 50%; border: 4px solid #1B1F3B; background: #fff; box-shadow: 0 4px 0 #1B1F3B; cursor: pointer; font: 900 24px Nunito, sans-serif; color: #1B1F3B; }
+    #joinInput { width: 160px; height: 58px; box-sizing: border-box; border: 4px solid #1B1F3B; border-radius: 14px; font: 32px 'Luckiest Guy', sans-serif;
+                 letter-spacing: 8px; text-align: center; text-transform: uppercase; color: #1B1F3B; -webkit-user-select: text; user-select: text; }
+    hr { border: 0; border-top: 3px dashed #C9C6D6; margin: 20px 0; }
+    #onlineStatus { margin: 18px 0 0; font-size: 15px; color: #4A4E6A; min-height: 1.4em; }
+    #onlineStatus b { color: #1B1F3B; }
+    .body ol, .body ul { margin: 0; padding-left: 22px; }
+    .body li { margin-bottom: 8px; }
+    /* every HTML button sinks a little when pressed, like the canvas ones */
+    .btn:active, .round:active, .close:active, .tab:active { transform: translateY(4px); box-shadow: 0 1px 0 #1B1F3B; }
+    .tabs { display: flex; gap: 8px; padding: 14px 28px 0; }
+    .tab { flex: 1; height: 48px; border: 4px solid #1B1F3B; border-radius: 12px; background: #ECEEF4; box-shadow: 0 4px 0 #1B1F3B;
+           font: 20px 'Luckiest Guy', sans-serif; color: #1B1F3B; cursor: pointer; }
+    .tab[aria-selected="true"] { background: #FFD21F; }
+    .panel[hidden] { display: none; }
+    .opt { display: flex; align-items: center; gap: 16px; padding: 12px 0; border-bottom: 2px dashed #E0DEE8; cursor: pointer; }
+    .opt:last-child { border-bottom: 0; }
+    .opt input { width: 28px; height: 28px; accent-color: #2DBE4E; flex: none; cursor: pointer; }
+    .opt b { display: block; font: 22px 'Luckiest Guy', sans-serif; font-weight: 400; letter-spacing: .5px; }
+    .opt span { font-size: 14px; color: #4A4E6A; }
+
+    /* phone held upright -> ask to turn it */
+    #rotate { display: none; position: fixed; inset: 0; z-index: 30; background: #FFC629; color: #1B1F3B;
+              flex-direction: column; align-items: center; justify-content: center; text-align: center;
+              font: 30px 'Luckiest Guy', sans-serif; letter-spacing: 1px; padding: 20px; }
+    #rotate .icon { font-size: 80px; animation: spin 2s ease-in-out infinite; }
+    #rotate small { font: 800 16px Nunito, sans-serif; margin-top: 10px; }
+    @keyframes spin { 0%, 30% { transform: rotate(0); } 60%, 100% { transform: rotate(90deg); } }
+    @media (orientation: portrait) and (pointer: coarse) { #rotate { display: flex; } }
+  </style>
+</head>
+<body>
+  <div id="rotate">
+    <div class="icon">📱</div>
+    TURN YOUR PHONE SIDEWAYS
+    <small>The ring needs a wide screen</small>
+  </div>
+
+  <!-- 2. PLAY ONLINE pop-up -->
+  <div class="modal" id="onlineModal" role="dialog" aria-modal="true" aria-labelledby="onlineTitle">
+    <div class="card">
+      <header><h2 id="onlineTitle">PLAY ONLINE</h2><button class="close" data-close aria-label="Close">✕</button></header>
+      <div class="body">
+        <div class="row">
+          <div class="label" style="color:var(--red-ink)">HOST</div>
+          <button class="btn red" id="hostBtn">GET A CODE</button>
+          <div id="codeBox">
+            <div class="code" id="codeText">····</div>
+            <button class="round" id="newCodeBtn" aria-label="Get a new code">↻</button>
+          </div>
+        </div>
+        <hr>
+        <div class="row">
+          <label class="label" for="joinInput" style="color:var(--blue-ink)">JOIN</label>
+          <input id="joinInput" placeholder="ABCD" maxlength="4" autocomplete="off" autocapitalize="characters">
+          <button class="btn blue" id="joinBtn">GO</button>
+        </div>
+        <p id="onlineStatus"></p>
+      </div>
+    </div>
+  </div>
+
+  <!-- HOW TO PLAY pop-up: two pages -->
+  <div class="modal" id="helpModal" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
+    <div class="card">
+      <header><h2 id="helpTitle">HOW TO PLAY</h2><button class="close" data-close aria-label="Close">✕</button></header>
+      <div class="tabs" role="tablist">
+        <button class="tab" role="tab" id="tabPlay" aria-selected="true" aria-controls="panelPlay">HOW TO PLAY</button>
+        <button class="tab" role="tab" id="tabData" aria-selected="false" aria-controls="panelData">CAMERA + DATA</button>
+        <button class="tab" role="tab" id="tabCredits" aria-selected="false" aria-controls="panelCredits">CREDITS</button>
+      </div>
+      <div class="body panel" id="panelPlay" role="tabpanel" aria-labelledby="tabPlay">
+        <ol>
+          <li>On the home screen, hold a hand up in your corner's card until it snaps your hand photo. Blue stands on the left, red on the right.</li>
+          <li>Pick <b>LOCAL</b> (two players, one camera) or <b>ONLINE</b> (each player on their own computer).</li>
+          <li>Choose how many rounds, then press <b>START</b>.</li>
+          <li>Make a fist. Pump it together with your opponent: ROCK... PAPER... SCISSORS...</li>
+          <li>On <b>SHOOT!</b> throw rock, paper or scissors and hold it.</li>
+          <li>Win the throw? Your hand becomes your weapon. Reach across and hit the frozen loser!</li>
+        </ol>
+      </div>
+      <div class="body panel" id="panelData" role="tabpanel" aria-labelledby="tabData" hidden>
+        <ul>
+          <li>Hand tracking runs inside your browser. Your camera is only used while this page is open.</li>
+          <li>Nothing is recorded or saved. Hand photos and frozen frames disappear when you close or refresh the page.</li>
+          <li><b>Local:</b> your video never leaves this computer.</li>
+          <li><b>Online:</b> your live video, hand position and hand photo go straight to your opponent's browser, encrypted. A free matchmaking server (PeerJS) only helps the two browsers find each other. If your networks can't connect directly, the video may pass through a relay server, still encrypted.</li>
+        </ul>
+      </div>
+      <div class="body panel" id="panelCredits" role="tabpanel" aria-labelledby="tabCredits" hidden>
+        <ul>
+          <li><b>Music:</b> "Competition Music" by ivantraveso, from <a href="https://pixabay.com/music/" target="_blank" rel="noopener">Pixabay</a></li>
+          <li><b>Hand tracking:</b> <a href="https://ml5js.org" target="_blank" rel="noopener">ml5.js</a> handPose (Google's MediaPipe Hands model)</li>
+          <li><b>Drawing and interaction:</b> <a href="https://p5js.org" target="_blank" rel="noopener">p5.js</a></li>
+          <li><b>Online play:</b> <a href="https://peerjs.com" target="_blank" rel="noopener">PeerJS</a></li>
+          <li><b>Fonts:</b> Luckiest Guy and Nunito, from <a href="https://fonts.google.com" target="_blank" rel="noopener">Google Fonts</a></li>
+          <li><b>Sound effects:</b> made in code with the Web Audio API</li>
+          <li><b>Style inspiration:</b> 2000s Flash games from Miniclip, Newgrounds, AddictingGames and friends</li>
+          <li><b>Made by:</b> [YOUR NAME], with Claude (Anthropic) as a coding partner</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <!-- VISUAL ACCESSIBILITY pop-up (the eye button) -->
+  <div class="modal" id="a11yModal" role="dialog" aria-modal="true" aria-labelledby="a11yTitle">
+    <div class="card">
+      <header><h2 id="a11yTitle">VISUAL OPTIONS</h2><button class="close" data-close aria-label="Close">✕</button></header>
+      <div class="body">
+        <label class="opt"><input type="checkbox" id="optCalm"><div><b>Calm motion</b><span>No screen flashes, no shaking, no pulsing. Easier on light sensitivity and motion sickness.</span></div></label>
+        <label class="opt"><input type="checkbox" id="optBig"><div><b>Bigger text</b><span>Larger instructions, labels and messages.</span></div></label>
+        <label class="opt"><input type="checkbox" id="optContrast"><div><b>High contrast</b><span>Solid black behind all text and brighter hand dots, so words never sit on a busy camera picture.</span></div></label>
+        <div class="group">Corner colors</div>
+        <label class="opt"><input type="radio" name="colorMode" value="standard"><div><b>Standard <i class="swatch" style="background:#E8232E"></i><i class="swatch" style="background:#2F7BFF"></i></b><span>Red vs blue.</span></div></label>
+        <label class="opt"><input type="radio" name="colorMode" value="redgreen"><div><b>Red-green <i class="swatch" style="background:#E69F00"></i><i class="swatch" style="background:#0072B2"></i></b><span>Orange vs blue. For protanopia and deuteranopia.</span></div></label>
+        <label class="opt"><input type="radio" name="colorMode" value="blueyellow"><div><b>Blue-yellow <i class="swatch" style="background:#EE3377"></i><i class="swatch" style="background:#009988"></i></b><span>Magenta vs teal. For tritanopia.</span></div></label>
+        <label class="opt"><input type="radio" name="colorMode" value="mono"><div><b>No color <i class="swatch" style="background:#EEEEEE"></i><i class="swatch" style="background:#767680"></i></b><span>Light vs dark gray. For monochromacy.</span></div></label>
+        <p style="margin:10px 0 0;font-size:14px;color:#4A4E6A">Any color option also adds a shape to each corner's name: ● blue, ■ red.</p>
+      </div>
+    </div>
+  </div>
+
+  <script src="sketch.js"></script>
+</body>
+</html>

@@ -1,51 +1,411 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
-  <title>Rock Paper Scissors: Fight Night</title>
-  <!-- p5.js 1.x (ml5's handPose uses preload(), which p5 2.x removed) -->
-  <script src="https://cdn.jsdelivr.net/npm/p5@1.11.3/lib/p5.min.js"></script>
-  <!-- ml5.js for hand tracking -->
-  <script src="https://unpkg.com/ml5@1/dist/ml5.min.js"></script>
-  <!-- PeerJS: connects the two players' browsers directly (free public matchmaking server) -->
-  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GIXD-503: Throw Hands by Ian Robinson</title>
+  <meta name="description" content="Throw Hands: rock paper scissors played with bare hands in front of a webcam, staged like a boxing match. Built with p5.js and ml5.js handPose.">
   <style>
-    html, body { margin: 0; padding: 0; background: #111; color: #eee; font-family: system-ui, sans-serif;
-                 overscroll-behavior: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
-    body:not(.in-lobby) { overflow: hidden; }   /* no scrolling around mid-fight */
-    /* fit the canvas to the screen, keeping its shape */
-    canvas { display: block; margin: 0 auto; touch-action: none;
-             width: auto !important; height: auto !important; max-width: 100vw; max-height: 100vh; }
-    body.in-lobby canvas { max-height: calc(100vh - 140px); } /* leave room for the buttons */
-    #menuBtn { position: fixed; left: 10px; bottom: 10px; z-index: 5; font: 16px Impact, sans-serif; letter-spacing: 1px;
-               padding: 8px 14px; border: 0; border-radius: 6px; background: rgba(0,0,0,0.6); color: #fff; cursor: pointer; }
-    /* phone held upright -> ask to turn it */
-    #rotate { display: none; position: fixed; inset: 0; z-index: 10; background: #111; color: #fff;
-              flex-direction: column; align-items: center; justify-content: center; text-align: center;
-              font: 28px Impact, sans-serif; letter-spacing: 1px; padding: 20px; }
-    #rotate .icon { font-size: 80px; animation: spin 2s ease-in-out infinite; }
-    #rotate small { font: 16px system-ui, sans-serif; color: #aaa; margin-top: 10px; }
-    @keyframes spin { 0%, 30% { transform: rotate(0); } 60%, 100% { transform: rotate(90deg); } }
-    @media (orientation: portrait) and (pointer: coarse) { #rotate { display: flex; } }
-    #lobby { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; align-items: center; padding: 16px; }
-    #lobby button { font: 22px Impact, sans-serif; letter-spacing: 1px; padding: 10px 22px; border: 0; border-radius: 6px; cursor: pointer; color: #fff; }
-    #localBtn { background: #ffb400; color: #111 !important; }
-    #hostBtn { background: #eb2d37; }
-    #joinBtn { background: #2d78f5; }
-    #lobby .note { color: #999; }
-    #lobby .divider { color: #444; font-size: 32px; margin: 0 10px; }
-    #lobby input { font: 22px Impact, sans-serif; width: 90px; padding: 9px; text-align: center; text-transform: uppercase; letter-spacing: 4px; border-radius: 6px; border: 2px solid #444; background: #222; color: #fff; }
-    #status { width: 100%; text-align: center; margin: 4px 0 0; color: #ccc; }
-    #status b { color: #ffd700; font-size: 1.4em; letter-spacing: 3px; }
+    :root {
+      --bg: #F4F8FB; --ink: #1B2A3A; --muted: #556275; --rule: #2C6E9A; --accent: #E07A2E;
+      --card: #FFFFFF; --line: #D9E2EC; --red: #E8232E; --blue: #2F7BFF;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.65 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    main { max-width: 860px; margin: 0 auto; padding: 48px 24px 96px; }
+    h1, h2, h3, h4 { font-family: Georgia, "Times New Roman", serif; font-weight: 400; line-height: 1.15; }
+    h1 { font-size: clamp(34px, 5vw, 48px); margin: 0 0 12px; }
+    h2 { font-size: 28px; margin: 64px 0 16px; padding-top: 24px; border-top: 2px solid var(--rule); }
+    h3 { font-size: 22px; margin: 36px 0 10px; }
+    h4 { font-size: 19px; margin: 28px 0 8px; }
+    p, ul, ol { max-width: 640px; }
+    li { margin-bottom: 6px; }
+    a { color: var(--rule); }
+    .lead { font-size: 19px; color: var(--muted); max-width: 600px; margin: 0 0 32px; }
+    .media { border: 2px solid var(--accent); background: #0F1424; display: block; width: 100%; }
+    video.media { aspect-ratio: 16 / 9; }
+    .caption { font-size: 14px; color: var(--muted); margin: 10px 0 0; max-width: 640px; }
+    figure { margin: 24px 0; }
+    figure img { display: block; width: 100%; height: auto; border: 1px solid var(--line); background: #fff; }
+    figcaption { font-size: 14px; color: var(--muted); margin-top: 8px; }
+    .table-wrap { overflow-x: auto; margin: 20px 0; background: var(--card); border: 1px solid var(--line); border-radius: 6px; }
+    table { border-collapse: collapse; width: 100%; font-size: 15px; line-height: 1.5; }
+    th, td { text-align: left; vertical-align: top; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+    th { background: #EAF0F6; font-weight: 600; white-space: nowrap; }
+    tr:last-child td { border-bottom: 0; }
+    td:first-child { font-weight: 600; min-width: 150px; }
+    .grid { display: grid; gap: 10px; margin: 20px 0; }
+    .grid.five { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+    .grid.two { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+    .grid figure { margin: 0; }
+    .grid a { text-decoration: none; color: inherit; }
+    .grid img { aspect-ratio: 4 / 3; object-fit: cover; }
+    .grid.two img { aspect-ratio: 16 / 9; }
+    .grid figcaption { font-size: 12.5px; margin-top: 4px; }
+    @media (max-width: 760px) { .grid.five { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+    @media (max-width: 480px) { .grid.five, .grid.two { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    .diagram { background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 8px; margin: 20px 0; }
+    .diagram svg { display: block; width: 100%; height: auto; }
+    .play { margin: 72px 0 0; padding: 32px; background: #1B1F3B; color: #fff; border: 2px solid var(--accent); text-align: center; }
+    .play h2 { border: 0; margin: 0 0 8px; padding: 0; color: #FFD21F; font-size: 34px; }
+    .play p { margin: 0 auto 20px; color: #D7DCEA; max-width: 520px; }
+    .play .btn { display: inline-block; padding: 14px 34px; background: #FFD21F; color: #1B1F3B; font-weight: 800; font-size: 20px;
+                 border: 3px solid #fff; border-radius: 12px; text-decoration: none; box-shadow: 0 5px 0 #0B0E1F; }
+    .play .btn:active { transform: translateY(4px); box-shadow: 0 1px 0 #0B0E1F; }
+    .play .url { display: block; margin-top: 14px; font-size: 14px; color: #B9C0D6; word-break: break-all; }
+    .toc { font-size: 15px; color: var(--muted); margin: 28px 0 0; }
+    .toc a { margin-right: 14px; white-space: nowrap; }
+    .tag { display: inline-block; font-size: 12px; font-weight: 700; letter-spacing: .04em; padding: 1px 8px; border-radius: 999px; background: #E3EBF3; color: var(--muted); vertical-align: 3px; margin-left: 6px; }
   </style>
 </head>
 <body>
-  <div id="rotate">
-    <div class="icon">📱</div>
-    TURN YOUR PHONE SIDEWAYS
-    <small>The ring needs a wide screen</small>
+<main>
+
+  <h1>GIXD-503: Throw Hands by Ian Robinson</h1>
+  <p class="lead">Rock paper scissors played with bare hands in front of a webcam, staged like a boxing match. Nothing is plugged into the computer: the only controller is your hands, read by machine learning.</p>
+
+  <!-- DEMO VIDEO: export your screen recording as assets/demo.mp4 (MP4, H.264). Keep it under ~50 MB for GitHub. -->
+  <video class="media" controls playsinline preload="metadata" poster="assets/mockup-home.jpg">
+    <source src="assets/demo.mp4" type="video/mp4">
+    Your browser can't play this video. <a href="assets/demo.mp4">Download the demo</a>.
+  </video>
+  <p class="caption">Demo: calibrating hands on the home screen, a local match, and the champion screen. <a href="#play">Play it yourself</a> at the bottom of this page.</p>
+
+  <nav class="toc" aria-label="On this page">
+    <a href="#proposal">Proposal</a><a href="#ideation">Ideation</a><a href="#process">Process</a><a href="#flow">Game flow</a><a href="#how">How it works</a><a href="#online">Online play</a><a href="#accessibility">Accessibility</a><a href="#log">Build log</a><a href="#learned">What I learned</a><a href="#play">Play</a>
+  </nav>
+
+  <!-- ====================================================== -->
+  <h2 id="proposal">Proposal</h2>
+  <p>The assignment was to propose an interactive experience controlled by real-world things that aren't connected to the computer, then build a first prototype with p5.js and ml5.js. My controller is the human hand: its shape and its movement.</p>
+
+  <h3>The experience</h3>
+  <ul>
+    <li>Two players face the webcam. The <b>blue corner</b> stands on the left, the <b>red corner</b> on the right.</li>
+    <li>On the home screen, each player holds a hand up in their corner's card. The game snaps a photo of that hand, and it becomes their fighter portrait for the whole match.</li>
+    <li>Both make a fist, then pump their fists together. Each synced pump counts down: ROCK, PAPER, SCISSORS.</li>
+    <li>The screen flashes SHOOT and each player throws rock, paper or scissors.</li>
+    <li>The loser's half of the screen freezes into a gray still frame, their hand covered by what they threw.</li>
+    <li>The winner's hand becomes their weapon. They reach across the screen and physically touch the frozen hand to attack: a rock smashes and cracks the image, paper wraps over it, scissors cut it in half.</li>
+    <li>Best of 5 by default (3 to 11 rounds). The winner gets a CHAMPION screen and a triple bell: "DING DING DING!"</li>
+  </ul>
+
+  <h3>Why it fits the brief</h3>
+  <ul>
+    <li><b>Real-world control:</b> the input is the human body, specifically hand shape and hand movement. No mouse, keyboard or controller is needed to play.</li>
+    <li><b>p5.js + ml5.js:</b> ml5's handPose model tracks 21 points on each hand in real time, and p5.js draws the game, the animations and the interface.</li>
+    <li><b>A familiar game made physical:</b> everyone already knows the rules, so the interaction is about the body, the rhythm and the playful payoff, not learning controls.</li>
+  </ul>
+
+  <h3>Who it's for</h3>
+  <p>The online version turns this into a way to spend time with people who are far away. I've lived away from my family since 2012, and this is the kind of quick game we could play in real time next to a FaceTime call.</p>
+  <ul>
+    <li><b>Long-distance relationships of every kind:</b> partners and spouses, parents and kids, family, friends. People travel and live farther apart than ever.</li>
+    <li><b>All ages:</b> everyone already knows rock paper scissors, so there's nothing to learn.</li>
+    <li><b>Easy to start, easy to repeat:</b> share a 4-letter code and you're playing. A match takes a few minutes, so it's easy to play again.</li>
+    <li><b>Remote workplaces:</b> someone pointed out it would work as an icebreaker or onboarding activity for remote teams.</li>
+  </ul>
+
+  <!-- ====================================================== -->
+  <h2 id="ideation">Ideation</h2>
+  <p>I spent almost a week trying to come up with an idea. As soon as I stopped and aimed for something small-scale, fun and interactive, the idea came. Only afterward did I see how well it fits a real niche: keeping people connected across distance.</p>
+  <p>The idea started from wanting to work with machine learning recognition, either of an object or of hand and finger placement. Hand tracking won because the hand can be both the controller and the character.</p>
+
+  <h3>Ideas I considered</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Idea</th><th>What it would do</th><th>Why I did or didn't pick it</th></tr></thead>
+      <tbody>
+        <tr><td>Audience reader for video calls</td><td>Read the audience's facial expressions on Zoom or Teams and show the presenter a live summary in an overlay</td><td>My own concerns were feasibility (building a Zoom plugin), consent, and people overacting once they know they're being measured. My instructor added cultural context: the same face reads differently across cultures. He suggested a vocabulary of deliberate gestures instead, like Apple's camera reactions.</td></tr>
+        <tr><td>Scan-to-collect figures</td><td>Like the old Skannerz toys, which scanned barcodes to find monsters, but finding cute collectible figures instead</td><td>Fun, but object recognition makes it harder to be expressive. One object usually means one action.</td></tr>
+        <tr><td>Crochet counter</td><td>Count stitches or rows by watching your hands</td><td>Useful, but it would pull attention back to a screen, which takes away one of the nice things about crocheting.</td></tr>
+        <tr><td>Circle to search with your finger</td><td>Open the camera and draw around something in the air to learn more about it</td><td>A cool concept, but Android already has Circle to Search, and it's hard to see it being fun or used often.</td></tr>
+        <tr><td>Rock paper scissors with hand tracking</td><td>Read hand shapes and movement as the controller</td><td><b>Picked.</b> Hand shapes map directly onto rock, paper and scissors, and movement gives rhythm.</td></tr>
+      </tbody>
+    </table>
   </div>
-  <script src="sketch.js"></script>
+  <p>My earlier ideas all started from usefulness. This one started from fun, and the practical uses showed up after. That ties into my presentation on flipping Aaron Walter's pyramid of user needs upside down. The pyramid usually goes functional, then reliable, then usable, then pleasurable. I put pleasure and aesthetic usability first and let the rest follow. The result is a very practical idea, but I only found its uses because I focused on enjoyment and easy implementation first.</p>
+
+  <h3>How the rules turned into interactions</h3>
+  <ul>
+    <li><i>Shaking the fist</i> on "rock, paper, scissors" became pump detection: the game counts a beat only when both players' fists drop at the same time.</li>
+    <li><i>Shoot</i> became a screen flash and a short window where the game reads each throw.</li>
+    <li><i>Winning</i> needed a payoff, so the loser freezes and the winner gets to attack the frozen image.</li>
+    <li><i>The match</i> became best of 5, themed as a boxing match with a blue corner, a red corner, an announcer intro and a bell.</li>
+  </ul>
+  <h3>Inspiration: Bubble Popping</h3>
+  <p>It took me a while to find, but a past Creative Prototyping 1 project, <a href="https://www.chengfan.design/bubble-popping">Bubble Popping by Claudia (Chengfan) Tang</a> (Fall 2024), is what got me unstuck. You just pinch your index finger and thumb to pop bubbles on screen. It's simple and whimsical, but also engaging and fun, and it doesn't try to solve a problem.</p>
+  <p>That's what helped me pivot. I stopped looking for something useful and thought about something simple and fun I could do with my hands, which led me to rock paper scissors, and then to a silly fight-night tone.</p>
+
+  <!-- ====================================================== -->
+  <h2 id="process">Process</h2>
+  <p>I worked in five phases: first prove the game could work, then see how far my own description could carry the design, then research the Flash game style, fix quality issues, and finally redesign and name it.</p>
+
+  <h3>Phase 1: Can it be done?</h3>
+  <p>I first wanted to see whether the idea was possible to execute, so my first prompt focused on game flow and the fun features: finishing your opponent after each round, a game-won screen, best of 5, the loser's image freezing, and red and blue corners like a boxing match.</p>
+
+  <h3>Phase 2: Visual design from my description</h3>
+  <p>I described the game in my own words and let Claude decide the surface design beyond that. This is what I originally stated:</p>
+  <ul>
+    <li>Start with a closed fist. When both players shake in sync, the screen says rock, then paper, then scissors.</li>
+    <li>A screen flashes SHOOT and each player picks their throw. The screen shows what each player picked.</li>
+    <li>The loser gets a still frame of their hand.</li>
+    <li>The winner does a gesture to attack, with an animation: scissors cutting the image, paper covering it, or a rock smashing it.</li>
+    <li>Best of 5. Whoever wins is the winner.</li>
+    <li>Boxing match style with a red corner and a blue corner. At the end: "Ding ding ding! Blue corner wins!"</li>
+  </ul>
+  <p>This had two goals: <b>practice prompting</b>, training my ability to describe the picture in my head clearly enough for an AI to build it, and <b>test the AI's choices</b>, seeing what's possible and how Claude organizes information and interface when I don't give it a strict structure.</p>
+
+  <h3>Phase 3: Flash game style research</h3>
+  <p>Desk research on the look and feel of 2000s Flash games from Miniclip, ArcadeGames, eBaum's World, Homestar Runner, AdventureQuest, Coolmath Games, Newgrounds, AddictingGames, Crazy Monkey Games and other sites from that era. I collected 19 screenshots. These patterns came up again and again:</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Pattern</th><th>Seen in</th><th>What I did with it</th></tr></thead>
+      <tbody>
+        <tr><td>Mirrored face-off HUD</td><td>Cowboy duel, caricature boxing, Monkey Snowfight, AdventureQuest</td><td>A top bar with each fighter's hand-photo portrait and round-win dots in their own corner</td></tr>
+        <tr><td>A center callout card</td><td>Cowboy duel ("ROUND 1/9 START")</td><td>The GET READY card with the rounds picker and START button</td></tr>
+        <tr><td>Chunky outlined display type</td><td>Monkey Kick Off, Bush Aerobics, Gold Miner, the Miniclip logo</td><td>Luckiest Guy with thick navy outlines and drop shadows for every banner</td></tr>
+        <tr><td>Controls shown on screen as icons</td><td>QWOP keycaps, Monkey Kick Off signposts</td><td>Rock, paper and scissors symbols above each hand and in last-throw tiles, instead of words</td></tr>
+        <tr><td>Pop-up callouts for moves</td><td>Bike stunt game ("ICEPICK GRIND")</td><td>SMASH!, WRAPPED! and SNIP SNIP! and the bouncing "GO ATTACK RED!" arrow</td></tr>
+        <tr><td>Small icon buttons in the corners</td><td>Monkey Kick Off, Monster Trucks Nitro, Powder Game</td><td>Round sound, help and visual-options buttons instead of a wide button bar</td></tr>
+        <tr><td>Sunburst backgrounds</td><td>Bush Aerobics</td><td>Home and champion screens, the champion one in the winner's color</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>The references split into two camps: glossy, saturated cartoons (Miniclip) and sketchy black-and-white drawings (stick-figure games, Line Rider). I went glossy for the interface, since bold color and thick outlines stay readable on top of any webcam picture.</p>
+
+  <h4>Reference board</h4>
+  <p class="caption" style="margin-top:0">Grouped in order: two-player face-offs, HUDs and type, hand-drawn and minimal, then controls shown on screen. Click any image to open it full size.</p>
+  <div class="grid five">
+    <figure><a href="assets/refs/cowboy-duel.jpg"><img src="assets/refs/cowboy-duel.jpg" alt="Cowboy quick-draw duel with gradient health bars and a ROUND 1/9 START callout" loading="lazy"></a><figcaption>Cowboy duel</figcaption></figure>
+    <figure><a href="assets/refs/caricature-boxing.jpg"><img src="assets/refs/caricature-boxing.jpg" alt="Miniclip caricature boxing game with portraits in both top corners" loading="lazy"></a><figcaption>Caricature boxing</figcaption></figure>
+    <figure><a href="assets/refs/monkey-snowfight.jpg"><img src="assets/refs/monkey-snowfight.jpg" alt="Monkey Snowfight with name bars and win tallies for each player" loading="lazy"></a><figcaption>Monkey Snowfight</figcaption></figure>
+    <figure><a href="assets/refs/adventurequest.jpg"><img src="assets/refs/adventurequest.jpg" alt="AdventureQuest battle with portraits and HP bars" loading="lazy"></a><figcaption>AdventureQuest</figcaption></figure>
+    <figure><a href="assets/refs/gold-miner.jpg"><img src="assets/refs/gold-miner.jpg" alt="Gold Miner with a yellow top bar and a glossy Exit Level button" loading="lazy"></a><figcaption>Gold Miner</figcaption></figure>
+    <figure><a href="assets/refs/monkey-kick-off-start.jpg"><img src="assets/refs/monkey-kick-off-start.jpg" alt="Monkey Kick Off start screen with wooden signposts explaining the controls" loading="lazy"></a><figcaption>Monkey Kick Off</figcaption></figure>
+    <figure><a href="assets/refs/monkey-kick-off-result.jpg"><img src="assets/refs/monkey-kick-off-result.jpg" alt="Monkey Kick Off result showing Monkey Meters and a Retry button" loading="lazy"></a><figcaption>Monkey Kick Off</figcaption></figure>
+    <figure><a href="assets/refs/bush-aerobics.jpg"><img src="assets/refs/bush-aerobics.jpg" alt="Bush Aerobics with a sunburst background and round numbered buttons" loading="lazy"></a><figcaption>Bush Aerobics</figcaption></figure>
+    <figure><a href="assets/refs/monster-trucks-nitro.jpg"><img src="assets/refs/monster-trucks-nitro.jpg" alt="Monster Trucks Nitro with dashboard gauges and a mission timer" loading="lazy"></a><figcaption>Monster Trucks Nitro</figcaption></figure>
+    <figure><a href="assets/refs/bike-stunt.jpg"><img src="assets/refs/bike-stunt.jpg" alt="Bike stunt game calling out a trick name" loading="lazy"></a><figcaption>Bike stunt game</figcaption></figure>
+    <figure><a href="assets/refs/stick-figure-alley.jpg"><img src="assets/refs/stick-figure-alley.jpg" alt="Sketchy black-and-white alley scene with a red Leave button" loading="lazy"></a><figcaption>Stick-figure scene</figcaption></figure>
+    <figure><a href="assets/refs/stick-figure-items.jpg"><img src="assets/refs/stick-figure-items.jpg" alt="Stick-figure scene with an Items bar" loading="lazy"></a><figcaption>Stick-figure scene</figcaption></figure>
+    <figure><a href="assets/refs/stick-figure-wrecking-ball.jpg"><img src="assets/refs/stick-figure-wrecking-ball.jpg" alt="Stick figure running from a wrecking ball" loading="lazy"></a><figcaption>Stick-figure scene</figcaption></figure>
+    <figure><a href="assets/refs/line-rider.jpg"><img src="assets/refs/line-rider.jpg" alt="Line Rider with a hand-written title on white" loading="lazy"></a><figcaption>Line Rider</figcaption></figure>
+    <figure><a href="assets/refs/defend-your-castle.jpg"><img src="assets/refs/defend-your-castle.jpg" alt="Defend Your Castle with stick figures and a casualties counter" loading="lazy"></a><figcaption>Defend Your Castle</figcaption></figure>
+    <figure><a href="assets/refs/interactive-buddy.jpg"><img src="assets/refs/interactive-buddy.jpg" alt="Interactive Buddy on a gray background with a money counter" loading="lazy"></a><figcaption>Interactive Buddy</figcaption></figure>
+    <figure><a href="assets/refs/qwop.jpg"><img src="assets/refs/qwop.jpg" alt="QWOP showing keyboard keys on screen with the body part each moves" loading="lazy"></a><figcaption>QWOP</figcaption></figure>
+    <figure><a href="assets/refs/powder-game.jpg"><img src="assets/refs/powder-game.jpg" alt="Powder Game with compact tool buttons in a side panel" loading="lazy"></a><figcaption>Powder Game</figcaption></figure>
+    <figure><a href="assets/refs/pandemic-2.jpg"><img src="assets/refs/pandemic-2.jpg" alt="Pandemic 2 world map with a breaking-news ticker" loading="lazy"></a><figcaption>Pandemic 2</figcaption></figure>
+  </div>
+
+  <h3>Phase 4: Quality fixes</h3>
+  <ul>
+    <li><b>Mobile congestion:</b> the screen was crowded on phones, so controls moved into small icons on the canvas, and phones get a "turn your phone sideways" screen.</li>
+    <li><b>Smaller buttons:</b> one LOCAL and one ONLINE button, with hosting and joining moved into a pop-up.</li>
+    <li><b>Hand calibration:</b> like a fighting game's character select, each player holds a hand up on the home screen before the match.</li>
+    <li><b>Showing what the game reads:</b> the gray dots and lines of the hand skeleton stay, and a rock, paper or scissors symbol above each hand shows what the camera sees.</li>
+  </ul>
+
+  <h3>Phase 5: Redesign and a name</h3>
+  <p>Using the style research, I sketched the screens and flow by hand.</p>
+  <figure>
+    <a href="assets/sketch-screens-and-flow.jpg"><img src="assets/sketch-screens-and-flow.jpg" alt="Pencil sketch of the flow from home screen to local or online, a home screen with VS, a fight screen with a portrait bar, and a champion screen" loading="lazy"></a>
+    <figcaption>My sketch: the flow across the top, then the home, fight and champion screens, with other ideas in the corner (a tournament for up to 8 people, symbols instead of text instructions, more Flash-style icons, and a camera and data transparency statement).</figcaption>
+  </figure>
+  <p>Claude turned the sketch into five clickable mockups, and then we built them into the game.</p>
+  <div class="grid two">
+    <figure><a href="assets/mockup-home.jpg"><img src="assets/mockup-home.jpg" alt="Home screen mockup" loading="lazy"></a><figcaption>1. Home</figcaption></figure>
+    <figure><a href="assets/mockup-online.jpg"><img src="assets/mockup-online.jpg" alt="Play online pop-up mockup" loading="lazy"></a><figcaption>2. Online pop-up</figcaption></figure>
+    <figure><a href="assets/mockup-start.jpg"><img src="assets/mockup-start.jpg" alt="Calibrate and START screen mockup" loading="lazy"></a><figcaption>3. Calibrate and START</figcaption></figure>
+    <figure><a href="assets/mockup-fight.jpg"><img src="assets/mockup-fight.jpg" alt="Fight screen mockup" loading="lazy"></a><figcaption>4. Fight</figcaption></figure>
+    <figure><a href="assets/mockup-champion.jpg"><img src="assets/mockup-champion.jpg" alt="Champion screen mockup" loading="lazy"></a><figcaption>5. Champion</figcaption></figure>
+  </div>
+  <p><b>The name: Throw Hands.</b> "Throwing hands" is slang for fighting, and players literally throw their hands. The announcer opens each match with "LET'S THROW HANDS!" Other names I considered: Fight Night (the working title), Ring Ring, Brawl Call, Throw Down, Hand to Hand and Knuckle Up.</p>
+
+  <!-- ====================================================== -->
+  <h2 id="flow">Game flow</h2>
+  <div class="diagram">
+    <svg viewBox="0 0 760 540" role="img" aria-label="Game flow: calibrate on the home screen, start, then rounds loop until one corner has enough wins" font-family="system-ui, sans-serif" font-size="13">
+      <defs><marker id="fa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#8A96A8"/></marker></defs>
+      <text x="24" y="32" font-size="15" font-weight="600" fill="#1B2A3A">Rounds loop until one corner has enough wins</text>
+      <g fill="none" stroke="#8A96A8" stroke-width="1.25" marker-end="url(#fa)">
+        <path d="M187 100H217"/><path d="M367 100H397"/><path d="M547 100H577"/>
+        <path d="M652 128V192"/>
+        <path d="M577 220H547"/><path d="M397 220H367"/><path d="M217 220H187"/>
+        <path d="M112 248V314"/>
+        <path d="M176 350H217"/><path d="M367 350H397"/><path d="M547 350H588"/>
+        <path d="M652 386V442"/>
+        <path d="M652 314V248"/>
+        <path d="M48 350H18V160H612V192"/>
+      </g>
+      <g fill="#fff" stroke="#8A96A8" stroke-width="1.25">
+        <rect x="37" y="72" width="150" height="56" rx="8"/><rect x="217" y="72" width="150" height="56" rx="8"/><rect x="397" y="72" width="150" height="56" rx="8"/><rect x="577" y="72" width="150" height="56" rx="8"/>
+        <rect x="37" y="192" width="150" height="56" rx="8"/><rect x="217" y="192" width="150" height="56" rx="8"/><rect x="397" y="192" width="150" height="56" rx="8"/><rect x="577" y="192" width="150" height="56" rx="8"/>
+        <polygon points="48,350 112,314 176,350 112,386"/>
+        <rect x="217" y="322" width="150" height="56" rx="8"/><rect x="397" y="322" width="150" height="56" rx="8"/>
+        <polygon points="588,350 652,314 716,350 652,386"/>
+      </g>
+      <rect x="577" y="442" width="150" height="56" rx="8" fill="#FDEBDD" stroke="#E07A2E" stroke-width="2"/>
+      <g text-anchor="middle" fill="#1B2A3A">
+        <text x="112" y="96" font-weight="600">Home screen</text><text x="112" y="113" font-size="11.5" fill="#556275">hold a hand up: photo</text>
+        <text x="292" y="96" font-weight="600">Pick a mode</text><text x="292" y="113" font-size="11.5" fill="#556275">LOCAL or ONLINE</text>
+        <text x="472" y="96" font-weight="600">START</text><text x="472" y="113" font-size="11.5" fill="#556275">choose 3 to 11 rounds</text>
+        <text x="652" y="96" font-weight="600">Announcer intro</text><text x="652" y="113" font-size="11.5" fill="#556275">blue, then red</text>
+        <text x="652" y="216" font-weight="600">Both make a fist</text><text x="652" y="233" font-size="11.5" fill="#556275">held for a moment</text>
+        <text x="472" y="216" font-weight="600">3 synced pumps</text><text x="472" y="233" font-size="11.5" fill="#556275">ROCK, PAPER, SCISSORS</text>
+        <text x="292" y="216" font-weight="600">SHOOT!</text><text x="292" y="233" font-size="11.5" fill="#556275">one beat later</text>
+        <text x="112" y="216" font-weight="600">Read the throws</text><text x="112" y="233" font-size="11.5" fill="#556275">0.7 s majority vote</text>
+        <text x="112" y="354">Someone won?</text>
+        <text x="292" y="346" font-weight="600">Loser freezes</text><text x="292" y="363" font-size="11.5" fill="#556275">hand covered by throw</text>
+        <text x="472" y="346" font-weight="600">Winner attacks</text><text x="472" y="363" font-size="11.5" fill="#556275">touch the frozen hand</text>
+        <text x="652" y="354">Enough wins?</text>
+        <text x="652" y="466" font-weight="600">Champion</text><text x="652" y="483" font-size="11.5">DING DING DING</text>
+      </g>
+      <g font-size="11.5" fill="#556275">
+        <text x="300" y="153" text-anchor="middle">no: draw or unreadable throw</text>
+        <text x="190" y="342">yes</text>
+        <text x="660" y="420">yes</text>
+        <text x="660" y="288">no: next round</text>
+        <text x="563" y="474" text-anchor="end">REPLAY goes back to START, keeping the photos</text>
+      </g>
+    </svg>
+  </div>
+  <p>A draw or an unreadable throw sends both players back to making a fist. A win plays the attack, then the next round starts, until one corner has won more than half the rounds.</p>
+
+  <!-- ====================================================== -->
+  <h2 id="how">How it works</h2>
+  <p>ml5's handPose model (Google's MediaPipe Hands, running in the browser) finds 21 points on each hand every frame: the wrist plus four joints per finger. Everything in the game is built from those points.</p>
+  <p><b>Reading the throw.</b> For each finger, the code measures how much it bends at its middle joint, using ml5's 3D points, so it works whether the camera sees your palm, the back of your hand or your hand sideways. A second check uses the flat 2D picture: a finger that reaches much less far from the wrist than the longest finger counts as curled. That catches the ring and pinky folded behind the hand when the back faces the camera.</p>
+  <ul>
+    <li>0 or 1 fingers straight = rock</li>
+    <li>index and middle straight, ring and pinky curled = scissors</li>
+    <li>3 or 4 fingers straight = paper</li>
+  </ul>
+  <p>The throw is decided by majority vote over about 0.7 seconds after SHOOT, so one glitchy frame can't change it.</p>
+  <p><b>Counting the beat.</b> The game tracks the center of each hand. A pump counts when the fist drops by about half a hand's length and comes back up. A beat only counts when both players pump within half a second of each other. A ring pops around each hand on every pump so players can see whether they're in sync. After three synced beats, SHOOT lands one beat later, at whatever tempo the players set.</p>
+  <p><b>Calibration.</b> Holding a hand up for about two-thirds of a second snaps a square photo cropped around that hand, straight from the camera. That photo is the fighter's portrait on every screen, through replays and the champion screen.</p>
+  <p><b>The attack.</b> When the loser freezes, the game saves where their hand was. The winner's live hand is drawn as their weapon. When it gets close enough to touch the frozen hand, the attack animation plays at that spot.</p>
+  <p><b>Sound.</b> The bell, button clicks, beat ticks, thud and snips are generated in code with the Web Audio API. The background music is a looping track that drops to half volume during a fight.</p>
+
+  <!-- ====================================================== -->
+  <h2 id="online">Online play</h2>
+  <div class="diagram">
+    <svg viewBox="0 0 760 380" role="img" aria-label="Online play: a free server only introduces the two browsers" font-family="system-ui, sans-serif" font-size="13">
+      <defs><marker id="na" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#8A96A8"/></marker></defs>
+      <text x="24" y="32" font-size="15" font-weight="600" fill="#1B2A3A">A free server only introduces the two browsers</text>
+      <rect x="260" y="62" width="240" height="56" rx="8" fill="#EEF2F7" stroke="#8A96A8" stroke-width="1.25"/>
+      <text x="380" y="86" text-anchor="middle" font-weight="600" fill="#1B2A3A">PeerJS server</text>
+      <text x="380" y="103" text-anchor="middle" font-size="11.5" fill="#556275">matches the 4-letter room code</text>
+      <g fill="none" stroke="#8A96A8" stroke-width="1.25" stroke-dasharray="4 4" marker-end="url(#na)">
+        <path d="M144 170V90H260"/><path d="M616 170V90H500"/>
+      </g>
+      <text x="152" y="142" font-size="11.5" fill="#556275">2. join with the code</text>
+      <text x="608" y="142" text-anchor="end" font-size="11.5" fill="#556275">1. open a room</text>
+      <rect x="24" y="170" width="240" height="186" rx="8" fill="#fff" stroke="#8A96A8" stroke-width="1.25"/>
+      <rect x="496" y="170" width="240" height="186" rx="8" fill="#fff" stroke="#8A96A8" stroke-width="1.25"/>
+      <text x="40" y="194" font-weight="600" fill="#2F7BFF">Guest: BLUE corner</text>
+      <text x="512" y="194" font-weight="600" fill="#E8232E">Host: RED corner</text>
+      <rect x="40" y="210" width="208" height="56" rx="8" fill="#fff" stroke="#8A96A8"/>
+      <rect x="40" y="282" width="208" height="56" rx="8" fill="#fff" stroke="#8A96A8"/>
+      <rect x="512" y="210" width="208" height="56" rx="8" fill="#fff" stroke="#8A96A8"/>
+      <rect x="512" y="282" width="208" height="56" rx="8" fill="#FDEBDD" stroke="#E07A2E" stroke-width="2"/>
+      <g text-anchor="middle">
+        <text x="144" y="234" font-weight="600" fill="#1B2A3A">Webcam + handPose</text><text x="144" y="250" font-size="11.5" fill="#556275">tracks the guest's hand</text>
+        <text x="144" y="306" font-weight="600" fill="#1B2A3A">Draws the game</text><text x="144" y="322" font-size="11.5" fill="#556275">from the host's updates</text>
+        <text x="616" y="234" font-weight="600" fill="#1B2A3A">Webcam + handPose</text><text x="616" y="250" font-size="11.5" fill="#556275">tracks the host's hand</text>
+        <text x="616" y="306" font-weight="600" fill="#1B2A3A">Game rules</text><text x="616" y="322" font-size="11.5" fill="#1B2A3A">pumps, throws, scores</text>
+      </g>
+      <g fill="none" stroke="#8A96A8" stroke-width="1.25" marker-end="url(#na)">
+        <path d="M264 238H496" marker-start="url(#na)"/><path d="M264 290H496"/><path d="M496 330H264"/>
+      </g>
+      <g text-anchor="middle" font-size="11.5" fill="#556275">
+        <text x="380" y="230">live video + hand photos, both ways</text>
+        <text x="380" y="282">guest's hand: 21 points</text>
+        <text x="380" y="322">game state, every frame</text>
+      </g>
+    </svg>
+  </div>
+  <p>The PeerJS server only connects the two browsers. After that, video and hand data go directly between the computers, encrypted, and the host's computer decides every beat, throw and score so both screens always agree. If a connection gets stuck, the game says which step stalled and what to try, since school and work wifi often block direct browser-to-browser links.</p>
+
+  <!-- ====================================================== -->
+  <h2 id="accessibility">Accessibility and trust</h2>
+  <ul>
+    <li><b>Visual options</b> (the eye button): calm motion (no flashes, shaking or pulsing), bigger text, and high contrast (solid black behind all text).</li>
+    <li><b>Color vision:</b> corner colors for red-green (orange vs. blue), blue-yellow (magenta vs. teal) and no color vision (light vs. dark gray). Every pair differs in brightness, and any non-standard option adds a shape to each corner's name: ● blue, ■ red.</li>
+    <li><b>Symbols over words:</b> rock, paper and scissors icons show what the camera reads and what each player threw last.</li>
+    <li><b>Camera and data:</b> a tab in How to Play explains that tracking runs in the browser, nothing is recorded or saved, and what an online match sends to the other player.</li>
+  </ul>
+
+  <!-- ====================================================== -->
+  <h2 id="log">Build log</h2>
+  <p>The prototype went through twelve versions. Each one came from playtesting the last and fixing what felt wrong.</p>
+  <figure>
+    <a href="assets/dev-pop-error.jpg"><img src="assets/dev-pop-error.jpg" alt="The p5 web editor showing the first prototype frozen on the IN THE RED CORNER banner, with TypeError: pop is not a function in the console" loading="lazy"></a>
+    <figcaption>Version 2 in progress: the first prototype froze on its first banner with "TypeError: pop is not a function."</figcaption>
+  </figure>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Version</th><th>What changed</th><th>Why</th></tr></thead>
+      <tbody>
+        <tr><td>1. First prototype</td><td>One webcam split into two corners. Fist pumps, SHOOT, throw reading, loser freeze, swipe to attack, best of 5, announcer intro and bell.</td><td>Get the whole loop playable end to end.</td></tr>
+        <tr><td>2. Crash fix</td><td>A variable named <code>pop</code> was hiding p5's built-in <code>pop()</code>. Also rounded the text outlines, which had sharp spikes.</td><td>The game froze on the first banner.</td></tr>
+        <tr><td>3. Hands become weapons</td><td>The winner's hand turns into a rock, paper or scissors that follows them. The loser's frozen hand is covered by their throw. Attacking means touching the frozen hand instead of swiping.</td><td>Swiping felt disconnected. Physically reaching over is more satisfying.</td></tr>
+        <tr><td>4. Better detection</td><td>Switched from 2D fingertip distance to 3D finger bend angles, plus a 6-frame majority vote.</td><td>An open hand seen from the back was being read as rock.</td></tr>
+        <tr><td>5. Online play</td><td>Room codes with PeerJS. Each player uses their own computer and webcam, and the host's computer runs the rules.</td><td>Play with someone who isn't in the same room.</td></tr>
+        <tr><td>6. Local + online merged</td><td>One start screen for both ways to play. ESC goes back to the menu.</td><td>One link, with clear labels.</td></tr>
+        <tr><td>7. Mobile support</td><td>Rotate-your-phone screen, on-screen menu, looser pump timing on slow devices, no scroll or zoom while playing.</td><td>Phones have no keyboard and track hands more slowly.</td></tr>
+        <tr><td>8. Connection debugging</td><td>Step-by-step connection messages and timeouts that say which step got stuck and what to try.</td><td>Online connecting was hanging on GitHub Pages with no feedback.</td></tr>
+        <tr><td>9. Redesign mockups</td><td>My hand sketch became five clickable mockup screens. Picked the name Throw Hands.</td><td>Give the game a Flash-era identity and plan the whole flow before changing code.</td></tr>
+        <tr><td>10. Redesign built</td><td>New home, online pop-up, rounds picker, fight screen, champion screen and camera note. Blue moved to the left.</td><td>Easier to start, clearer to read, closer to the style research.</td></tr>
+        <tr><td>11. Playtest fixes</td><td>Calibration moved to live camera cards on the home screen, with hand-cropped photos used everywhere. Scissors with the back of the hand fixed. Centered champion with a crying loser off to the side. Gray hand dots and lines. Buttons press in with a click. Visual options.</td><td>Home photos didn't work, final photos showed the wrong area, scissors misread, and the eye icon was meant for accessibility.</td></tr>
+        <tr><td>12. Color vision, intro glow, attack arrow</td><td>Color-vision palettes with corner shapes, a full glow around each half as its corner is announced, a bouncing "GO ATTACK RED!" arrow, background music and a credits tab.</td><td>Red vs. blue shouldn't be the only way to tell the corners apart, and the big moments needed more punch.</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- ====================================================== -->
+  <h2 id="learned">Challenges and what I learned</h2>
+  <ul>
+    <li><b>The camera sees a flat picture.</b> Measuring fingers in 2D broke when hands turned. Using 3D joint bends, with a 2D check as a second opinion, made detection work from any angle.</li>
+    <li><b>One frame isn't enough.</b> Hand tracking flickers. Voting across several frames made throws reliable.</li>
+    <li><b>Timing is part of the design.</b> The sync window for pumps had to be loose enough to feel fair but tight enough to feel like playing together. Online play adds network lag, so it needed a looser window.</li>
+    <li><b>Naming things in p5 matters.</b> Calling a variable <code>pop</code> broke p5's own <code>pop()</code>. Built-in names like <code>pop</code>, <code>round</code> and <code>noise</code> can't be reused.</li>
+    <li><b>Physical payoff beats abstract input.</b> Swiping to attack worked, but reaching over to touch the frozen hand felt much more like a real fight.</li>
+    <li><b>Online is mostly about networks.</b> The game code connected fine. The hard part was school and work wifi blocking direct browser-to-browser connections. A phone hotspot is the usual fix.</li>
+    <li><b>Fun first found the use.</b> Starting from enjoyment instead of usefulness led to an idea that turned out to be genuinely useful for long-distance families and remote teams.</li>
+  </ul>
+
+  <h2>Next steps</h2>
+  <ul>
+    <li>Health bars that drop with each hit instead of a simple score</li>
+    <li>A slow-motion KO replay of the final throw</li>
+    <li>Players type fighter names</li>
+    <li>A tournament mode for up to 8 people</li>
+    <li>Put items or faces over players' hands, like skins</li>
+    <li>Train a custom ml5 neural network on my own throws instead of hand-written rules</li>
+  </ul>
+
+  <h2>Tools and credits</h2>
+  <ul>
+    <li><a href="https://p5js.org">p5.js</a> 1.11 for drawing and interaction</li>
+    <li><a href="https://ml5js.org">ml5.js</a> handPose for hand tracking</li>
+    <li><a href="https://peerjs.com">PeerJS</a> for online play between two browsers</li>
+    <li>Luckiest Guy and Nunito from <a href="https://fonts.google.com">Google Fonts</a></li>
+    <li>Background music by ivantraveso from <a href="https://pixabay.com/music/">Pixabay</a></li>
+    <li>Inspired by <a href="https://www.chengfan.design/bubble-popping">Bubble Popping</a> by Claudia (Chengfan) Tang</li>
+    <li>GitHub Pages for hosting</li>
+    <li>Claude (Anthropic) as a coding partner for writing and debugging the code, and for mockups and documentation</li>
+  </ul>
+
+  <!-- ====================================================== -->
+  <section class="play" id="play">
+    <h2>PLAY THROW HANDS</h2>
+    <p>Allow camera access, hold a hand up in your corner's card, then pick LOCAL or ONLINE. Works best on a laptop or desktop with a webcam.</p>
+    <a class="btn" href="game/">LET'S THROW HANDS!</a>
+    <span class="url">https://ianrux.github.io/IxD-CP1-Fall2026/week12/homework/game/</span>
+  </section>
+
+</main>
 </body>
 </html>
