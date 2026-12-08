@@ -255,7 +255,16 @@ function getLocalStream() {
   return video && video.elt ? video.elt.srcObject : null;
 }
 
+// If a step takes too long, tell the player WHICH step is stuck instead of hanging forever
+let watchdog = null;
+function watch(ms, msg) {
+  clearTimeout(watchdog);
+  watchdog = setTimeout(() => { if (!connected) setStatus(msg); }, ms);
+}
+function stopWatch() { clearTimeout(watchdog); watchdog = null; }
+
 function resetPeer() {
+  stopWatch();
   if (peer) { try { peer.destroy(); } catch (e) {} }
   peer = null; conn = null; mediaCall = null; connected = false; remoteVid = null;
 }
@@ -298,13 +307,19 @@ function startHost() {
   setCanvasFor('online');
   role = 'host'; myId = 'red'; oppId = 'blue';
   roomCode = makeCode();
-  setStatus('Opening a room...');
+  setStatus('Step 1/2: reaching the matchmaking server...');
+  watch(12000, "Step 1 is stuck: can't reach the PeerJS matchmaking server. It may be busy - wait a minute and click ONLINE: HOST again, or try another network.");
   peer = new Peer(CFG.ROOM_PREFIX + roomCode);
 
-  peer.on('open', () => setStatus(`Room code: <b>${roomCode}</b> - send it to your opponent. Waiting...`));
+  peer.on('open', () => {
+    stopWatch();
+    setStatus(`Room code: <b>${roomCode}</b> - send it to your opponent. Waiting for them to join...`);
+  });
   peer.on('connection', (c) => {
     if (conn && conn.open) { c.close(); return; } // room's full
     conn = c;
+    setStatus('Step 2/2: opponent found! Linking your computers...');
+    watch(15000, "Step 2 is stuck: your opponent found the room, but your networks won't link directly. Try a phone hotspot on one side (school/work wifi often blocks this).");
     wireConn();
   });
   peer.on('call', (c) => {
@@ -313,8 +328,9 @@ function startHost() {
     c.on('stream', setRemoteStream);
   });
   peer.on('error', (e) => {
-    if (e.type === 'unavailable-id') startHost(); // code taken, roll a new one
-    else setStatus('Connection error: ' + e.type);
+    if (e.type === 'unavailable-id') { startHost(); return; } // code taken, roll a new one
+    stopWatch();
+    setStatus('Connection error: ' + e.type + '. Click ONLINE: HOST to try again.');
   });
 }
 
@@ -328,10 +344,13 @@ function startGuest() {
   role = 'guest'; myId = 'blue'; oppId = 'red';
   clearHand(players.red);
   roomCode = code;
-  setStatus('Connecting...');
+  setStatus('Step 1/2: reaching the matchmaking server...');
+  watch(12000, "Step 1 is stuck: can't reach the PeerJS matchmaking server. It may be busy - wait a minute and try JOIN again, or try another network.");
   peer = new Peer();
 
   peer.on('open', () => {
+    setStatus(`Step 2/2: knocking on room ${code}...`);
+    watch(15000, `Step 2 is stuck: room ${code} exists but your networks won't link directly. Try a phone hotspot on one side (school/work wifi often blocks this), or have the host make a new room.`);
     const hostId = CFG.ROOM_PREFIX + code;
     conn = peer.connect(hostId, { reliable: true });
     wireConn();
@@ -339,12 +358,14 @@ function startGuest() {
     mediaCall.on('stream', setRemoteStream);
   });
   peer.on('error', (e) => {
+    stopWatch();
     setStatus(e.type === 'peer-unavailable' ? `No room called ${code}. Check the code?` : 'Connection error: ' + e.type);
   });
 }
 
 function wireConn() {
   conn.on('open', () => {
+    stopWatch();
     connected = true;
     showLobby(false);
     if (isHost()) restartMatch();
