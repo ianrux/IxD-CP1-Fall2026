@@ -35,6 +35,8 @@ const CFG = {
   TOUCH_FACTOR: 1.3,     // how close (in hand sizes) the winner must get to the frozen hand to hit it
   ATTACK_TIMEOUT: 12000, // auto-attack if the winner never goes for it
   DEFAULT_ROUNDS: 5,     // best of 5 unless the players pick 3-11
+  ESCAPE_CHANCE: 0.33,   // after a win, the chance the loser escapes the chase (then the round doesn't count)
+  CHASE_MS: 3400,        // how long the chase runs
   ANIM_MS: 1700,         // length of the attack animation
   BEND_DEG: 60,          // a finger bent more than this (degrees) counts as curled
   SMOOTH_FRAMES: 6,      // gesture = most common reading over this many frames
@@ -91,6 +93,9 @@ let frozen = null;     // still frame of the loser's half
 let wantSnapshot = false;
 let anim = null;
 let animCounter = 0;
+let chase = null;      // the winner's object chasing the loser's around the ring
+let tourney = null;    // LOCAL tournament: { size, players: [{name, portrait}], rounds: [[{a, b, w}]], cur, ... }
+let chaseCounter = 0;
 let ROCK_PTS = [];
 
 // ---------- NETWORK ----------
@@ -146,7 +151,7 @@ function isOnline() { return role === 'host' || role === 'guest'; }
 function HALF() { return width / 2; }
 function roundsToWin() { return (rounds + 1) / 2; }
 function sideRect(side) { return { x: side === 'left' ? 0 : HALF(), y: 0, w: HALF(), h: height }; }
-function playing() { return ['INTRO', 'READY', 'COUNTDOWN', 'SHOOT_WAIT', 'READING', 'ATTACK_PROMPT', 'ATTACK', 'WAIT'].includes(state); }
+function playing() { return ['INTRO', 'READY', 'COUNTDOWN', 'SHOOT_WAIT', 'READING', 'CHASE', 'ATTACK_PROMPT', 'ATTACK', 'WAIT'].includes(state); }
 
 // ============================================================
 //  P5 LIFECYCLE
@@ -191,6 +196,9 @@ function draw() {
     drawFlash();
     return;
   }
+  if (state === 'TOURNEY_SETUP') { drawTourneySetup(now); drawFlash(); return; }
+  if (state === 'TOURNEY_BRACKET') { if (runsGame()) runTimers(now); drawBracket(now); drawParticles(); drawFlash(); return; }
+  if (state === 'TOURNEY_AWAY') { drawAway(now); drawFlash(); return; }
   if (state === 'MATCH_OVER') {
     if (runsGame()) runTimers(now);
     drawChampion(now);
@@ -213,15 +221,18 @@ function draw() {
   drawFeeds();
   if (runsGame() && (connected || role === 'local')) updateGame(now);
   if (state === 'CALIBRATE') calibrateTick(role === 'local' ? ['blue', 'red'] : [myId]);
+  if (state === 'TOURNEY_SIGNUP') signupTick(now);
   if (wantSnapshot && result) { takeSnapshot(); wantSnapshot = false; }
   if (playing()) drawCenterLine(now);
   if (state === 'INTRO') drawIntroGlow(now);
   drawLoserPanel(now);
   drawHands(now);
+  drawChase(now);
   pop();
 
   drawParticles();
   if (state === 'CALIBRATE') drawCalibrate(now);
+  else if (state === 'TOURNEY_SIGNUP') drawSignup(now);
   else drawFightHUD(now);
   drawBanner(now);
   drawFlash();
@@ -229,7 +240,7 @@ function draw() {
 }
 
 function sendNet(now) {
-  if (!connected) return;
+  if (!connected || role === 'local') return; // 'local' while online = a tournament match on one computer
   if (isHost()) sendState(now);
   else sendHand();
 }
@@ -270,7 +281,7 @@ function handleKey(k) {
   if ((k === 'a' || k === 'A') && state === 'ATTACK_PROMPT') startAttack();
   if (k === ' ') {
     if (state === 'CALIBRATE') startMatch(); // testing shortcut: start even if not calibrated
-    else if (state === 'MATCH_OVER') replay();
+    else if (state === 'MATCH_OVER') { if (tourney) doTcmd('next'); else replay(); }
     else if (state === 'READY') setState('COUNTDOWN');
     else if (state === 'COUNTDOWN') doBeat(millis());
   }
@@ -289,6 +300,10 @@ function applyPalette() {
   const marks = a11y.color !== 'standard';
   players.red.label = marks ? 'RED CORNER ■' : 'RED CORNER';
   players.blue.label = marks ? '● BLUE CORNER' : 'BLUE CORNER';
+  if (tourney && tourney.labels) { // mid-tournament: corners show the fighters' names
+    players.blue.label = tourney.labels.blue + (marks ? ' ●' : '');
+    players.red.label = tourney.labels.red + (marks ? ' ■' : '');
+  }
   // the HTML pop-ups use the same colors
   const root = document.documentElement.style;
   for (const id of ['red', 'blue']) {
@@ -440,6 +455,12 @@ function startLocal() {
 // ESC or MENU: leave whatever you're doing and go back home
 function backToMenu() {
   if (isOnline()) setPortrait(players[oppId], null); // the opponent's photo leaves with them
+  if (tourney) { // tournament photos belong to the tournament; don't keep them in the home cards
+    players.blue.portrait = players.red.portrait = null;
+    players.blue.portraitGray = players.red.portraitGray = null;
+    tourney = null;
+    applyPalette(); // corner names back to BLUE CORNER / RED CORNER
+  }
   resetPeer();
   role = null; myId = 'blue'; oppId = 'red';
   roomCode = '';
@@ -525,7 +546,9 @@ function wireConn() {
     resetPlayers();
     closeModals();
     sendPortrait(myId);
-    if (isHost()) goCalibrate();
+    if (tourney) { tourney.online = true; tourney.netRole = role; }
+    if (isHost()) { if (tourney) tSync(); else goCalibrate(); }
+    else if (tourney) send({ t: 'twant' }); // the guest picked TOURNAMENT: ask the host to switch
   });
   conn.on('data', onData);
   conn.on('close', onDisconnect);
@@ -533,10 +556,11 @@ function wireConn() {
 }
 
 function onDisconnect() {
-  if (!connected || !isOnline()) return; // we hung up on purpose, or never connected
+  if (!connected || !(isOnline() || (tourney && tourney.online))) return; // we hung up on purpose, or never connected
+  const wasTourney = !!tourney;
   backToMenu();
   openOnline();
-  setStatus('Your opponent left the ring. Host or join a new fight.');
+  setStatus(wasTourney ? 'The other computer left the tournament. Host or join a new one.' : 'Your opponent left the ring. Host or join a new fight.');
 }
 
 function setRemoteStream(stream) {
@@ -555,12 +579,13 @@ function send(obj) {
 
 function onData(d) {
   if (!d || !d.t) return;
+  if (T_MSGS.includes(d.t)) { onTourneyMsg(d); return; }
   if (d.t === 'portrait') { receivePortrait(d); return; }
   if (isHost()) {
     if (d.t === 'hand') { remoteHand = { pts: d.pts, g: d.g, at: millis() }; remoteSlow = !!d.slow; }
     if (d.t === 'key') handleKey(d.key);
     if (d.t === 'replay' && state === 'MATCH_OVER') replay();
-  } else if (d.t === 'state') {
+  } else if (d.t === 'state' && role === 'guest') {
     applyState(d);
   }
 }
@@ -592,6 +617,7 @@ function sendState(now) {
     banner, hint,
     result: result ? { w: result.winner.id, weapon: result.weapon, target: result.target } : null,
     animId: anim ? anim.id : null,
+    chaseId: chase ? chase.id : null,
     hand: { pts: packPts(players[myId].pts), g: players[myId].gesture },
     ev: outEvents,
   });
@@ -621,6 +647,7 @@ function applyState(d) {
     result = null; frozen = null;
   }
   if (!d.animId) anim = null;
+  if (!d.chaseId) chase = null;
 
   // the host's hand
   const opp = players[oppId];
@@ -649,6 +676,7 @@ function runEvent(e) {
     case 'shake': if (!a11y.calm) shakeAmt = e.v; break;
     case 'snapshot': wantSnapshot = true; break;
     case 'anim': if (!isHost()) anim = { ...e.v, start: e.v.start + clockOffset }; break;
+    case 'chase': if (!isHost()) chase = { ...e.v, start: e.v.start + clockOffset }; break;
   }
 }
 
@@ -983,8 +1011,9 @@ function setState(s) {
   stateStart = millis();
 
   if (s === 'INTRO') {
-    showBanner('IN THE BLUE CORNER...', '', players.blue.rgb, 1700);
-    later(1800, () => showBanner('...AND IN THE RED CORNER!', '', players.red.rgb, 1700));
+    const bName = tourney ? players.blue.label : '', rName = tourney ? players.red.label : '';
+    showBanner('IN THE BLUE CORNER...', bName, players.blue.rgb, 1700);
+    later(1800, () => showBanner('...AND IN THE RED CORNER!', rName, players.red.rgb, 1700));
     later(3600, () => { fx('bell'); showBanner("LET'S THROW HANDS!", `best of ${rounds}`, GOLD, 1400); });
     later(5000, () => setState('READY'));
   }
@@ -1098,6 +1127,10 @@ function updateGame(now) {
       break;
     }
 
+    case 'CHASE':
+      if (chase && now > chase.start + chase.dur + 350) finishChase();
+      break;
+
     case 'ATTACK':
       if (now - anim.start > anim.dur + 300) finishAttack();
       break;
@@ -1156,10 +1189,190 @@ function resolveThrows() {
   const target = loser.center
     ? { x: Math.round(loser.center.x), y: Math.round(loser.center.y), size: Math.round(loser.size) }
     : { x: lr.x + lr.w / 2, y: height / 2, size: 90 };
-  result = { winner, loser, weapon: winner.throwPick, target };
-  fx('snapshot'); // both computers freeze the loser at the same moment
-  showBanner(`${winner.id.toUpperCase()} WINS THE THROW`, `${winner.throwPick} beats ${loser.throwPick}`, winner.rgb, 1600);
-  setState('ATTACK_PROMPT');
+  // only the match-winning round ends in a freeze + finishing move ("FINISH THEM!")
+  const matchPoint = winner.score + 1 >= roundsToWin();
+  result = { winner, loser, weapon: winner.throwPick, target, matchPoint };
+  if (matchPoint) fx('snapshot'); // both computers freeze the loser at the same moment
+  showBanner(`${winner.id.toUpperCase()} WINS THE THROW`, `${winner.throwPick} beats ${loser.throwPick}`, winner.rgb, 1100);
+  startChase();
+}
+
+// ---------- THE CHASE ----------
+// The loser's object jumps out of their hand and runs; the winner's chases it around the ring.
+// The host rolls the dice once and sends the whole chase (path + outcome) so both screens match.
+function startChase() {
+  const W = result.winner, L = result.loser;
+  const escaped = random() < CFG.ESCAPE_CHANCE;
+  const top = CFG.BAR_H + 90, bot = height - 130, lft = 110, rgt = width - 110;
+  const pts = [{ x: result.target.x, y: result.target.y }];
+  let right = L.side === 'right';
+  for (let i = 0; i < 5; i++) { // zig-zag across the ring
+    right = !right;
+    pts.push({ x: right ? random(width / 2 + 60, rgt) : random(lft, width / 2 - 60), y: random(top, bot) });
+  }
+  if (escaped) pts.push({ x: random() < 0.5 ? width + 180 : -180, y: random(top, bot) }); // off the edge!
+  const wr = sideRect(W.side);
+  const from = W.center ? { x: W.center.x, y: W.center.y } : { x: wr.x + wr.w / 2, y: height / 2 };
+  chase = {
+    id: ++chaseCounter, start: millis() + 900, dur: CFG.CHASE_MS, catchT: 0.86,
+    weapon: W.throwPick, prey: L.throwPick, wrgb: W.rgb, lrgb: L.rgb,
+    pts: pts.map((p) => ({ x: Math.round(p.x), y: Math.round(p.y) })),
+    from: { x: Math.round(from.x), y: Math.round(from.y) }, escaped,
+  };
+  if (isHost()) outEvents.push({ n: 'chase', v: { ...chase } });
+  setState('CHASE');
+  const outcomeAt = 900 + CFG.CHASE_MS * (escaped ? 0.97 : chase.catchT);
+  if (escaped) later(outcomeAt, () => showBanner('GOT AWAY!', 'no point this round. Go again!', L.rgb, 1800));
+  else if (result.matchPoint) later(outcomeAt, () => { fx('flash'); fx('bell'); showBanner('FINISH THEM!', `${W.label}: reach over and end it`, W.rgb, 1600); });
+  else later(outcomeAt, () => showBanner('GOTCHA!', `point to ${W.label}`, W.rgb, 1100));
+}
+
+function finishChase() {
+  const escaped = chase.escaped;
+  chase = null;
+  if (escaped) {
+    setState('WAIT');
+    later(1500, () => setState('READY')); // same round number: the win didn't count
+  } else if (result.matchPoint) {
+    setState('ATTACK_PROMPT'); // the finishing move
+  } else {
+    finishAttack(); // a normal round: the catch scores the point, no freeze
+  }
+}
+
+// position along the loser's escape route (a smooth curve through its waypoints), u = 0..1
+function chasePath(c, u) {
+  const P = c.pts, n = P.length - 1;
+  const f = constrain(u, 0, 1) * n;
+  const i = min(floor(f), n - 1), t = f - i;
+  const p0 = P[max(i - 1, 0)], p1 = P[i], p2 = P[i + 1], p3 = P[min(i + 2, n)];
+  return { x: curvePoint(p0.x, p1.x, p2.x, p3.x, t), y: curvePoint(p0.y, p1.y, p2.y, p3.y, t) };
+}
+
+function drawChase(now) {
+  if (state !== 'CHASE' || !chase) return;
+  const c = chase;
+  const t = (now - c.start) / c.dur;
+  const bob = sin(now * 0.04) * 4;
+
+  if (t < 0) { // the loser's object pops out of their hand, startled
+    const pop = constrain(1 + t / 0.25, 0, 1);
+    drawPrey(c, c.pts[0].x, c.pts[0].y - 20 * pop + bob, pop, now, true);
+    return;
+  }
+  const tt = constrain(t, 0, 1);
+  const caughtNow = !c.escaped && tt >= c.catchT;
+  const u = c.escaped ? tt : min(tt, c.catchT);
+  const lag = c.escaped ? 0.2 + 0.06 * tt : 0.2 * (1 - smoothstep01((tt - 0.4) / (c.catchT - 0.4)));
+  const prey = chasePath(c, u);
+  let hunter;
+  if (u - lag >= 0) hunter = chasePath(c, u - lag);
+  else {
+    const start = chasePath(c, 0), s = constrain((u - lag + 0.2) / 0.2, 0, 1);
+    hunter = { x: lerp(c.from.x, start.x, s), y: lerp(c.from.y, start.y, s) };
+  }
+  if (caughtNow) hunter = { x: prey.x, y: prey.y };
+
+  // the trail behind the chaser
+  c.trail = c.trail || [];
+  const last = c.trail[c.trail.length - 1];
+  if (!last || dist(last.x, last.y, hunter.x, hunter.y) > 3) c.trail.push({ x: hunter.x, y: hunter.y });
+  if (c.trail.length > 70) c.trail.shift();
+  const moving = !caughtNow && tt < 1;
+  const heading = last ? atan2(hunter.y - last.y, hunter.x - last.x) : 0;
+  c.dist = (c.dist || 0) + (last ? dist(last.x, last.y, hunter.x, hunter.y) : 0);
+
+  if (c.weapon === 'scissors') {
+    snipTrail(c.trail);
+    if (moving && (!c.lastFx || now - c.lastFx > 170)) { snip(); c.lastFx = now; }
+  } else if (c.weapon === 'rock') {
+    if (moving) {
+      if (!a11y.calm) shakeAmt = max(shakeAmt, 4); // the ground shakes
+      if (frameCount % 2 === 0) spawn(hunter.x, hunter.y + 34, 1, { spd: 2.5, g: 0.1, life: 30, size: [6, 14], cols: [[150, 135, 115], [120, 110, 100]] });
+      if (!c.lastFx || now - c.lastFx > 240) { rumble(); c.lastFx = now; }
+    }
+  } else if (c.weapon === 'paper') {
+    windTrail(c.trail, now);
+    if (moving && (!c.lastFx || now - c.lastFx > 450)) { swoosh(); c.lastFx = now; }
+  }
+
+  // the loser's object runs (and gets squashed when it's caught)
+  if (prey.x > -150 && prey.x < width + 150) drawPrey(c, prey.x, prey.y + (caughtNow ? 0 : bob), 1, now, !caughtNow, caughtNow);
+
+  // the winner's object chases
+  push();
+  if (c.weapon === 'rock') {
+    translate(hunter.x, hunter.y);
+    rotate(c.dist / 45); // rolling
+    drawRock(0, 0, 1.1, 1.1);
+  } else if (c.weapon === 'scissors') {
+    drawScissors(hunter.x, hunter.y, heading, abs(sin(now * 0.03)), c.wrgb, 1.8);
+  } else {
+    translate(hunter.x, hunter.y);
+    rotate(sin(now * 0.012) * 0.35); // fluttering on the wind
+    drawWeapon('paper', 0, 0, 80, c.wrgb);
+  }
+  pop();
+
+  if (caughtNow && !c.hit) { // the moment of the catch
+    c.hit = true;
+    thud();
+    if (!a11y.calm) shakeAmt = 14;
+    spawn(prey.x, prey.y, 26, { spd: 7, g: 0.15, life: 40, size: [5, 10], cols: [GOLD, [255, 255, 255], c.wrgb] });
+  }
+}
+
+function drawPrey(c, x, y, sc, now, scared, squashed = false) {
+  push();
+  translate(x, y);
+  scale(sc * (squashed ? 1.25 : 1), sc * (squashed ? 0.6 : 1));
+  drawWeapon(c.prey, 0, 0, 72, c.lrgb, -HALF_PI, 0.5);
+  pop();
+  if (scared && sc > 0.5) outlined('!', x + 46, y - 56 + sin(now * 0.05) * 3, 40, GOLD, { weight: 2.5, drop: 3 });
+}
+
+function smoothstep01(x) { x = constrain(x, 0, 1); return x * x * (3 - 2 * x); }
+
+// scissors leave a dashed zig-zag cut behind them
+function snipTrail(tr) {
+  if (tr.length < 3) return;
+  const ctx = drawingContext;
+  for (const [col, wt] of [[NAVY, 6], [[255, 255, 255], 3]]) {
+    ctx.save();
+    ctx.setLineDash([10, 7]);
+    noFill();
+    stroke(...col);
+    strokeWeight(wt);
+    beginShape();
+    for (let i = 1; i < tr.length; i++) {
+      const a = tr[i - 1], b = tr[i];
+      const ang = atan2(b.y - a.y, b.x - a.x) + HALF_PI;
+      const zig = (i % 2 ? 6 : -6);
+      vertex(b.x + cos(ang) * zig, b.y + sin(ang) * zig);
+    }
+    endShape();
+    ctx.restore();
+  }
+}
+
+// paper rides a gust: wispy wind lines trailing behind it
+function windTrail(tr, now) {
+  if (tr.length < 4) return;
+  noFill();
+  for (const [off, col, wt] of [[-22, [27, 31, 59, 110], 6], [0, [27, 31, 59, 110], 6], [22, [27, 31, 59, 110], 6],
+                                [-22, [255, 255, 255, 220], 3], [0, [255, 255, 255, 220], 3], [22, [255, 255, 255, 220], 3]]) {
+    stroke(...col);
+    strokeWeight(wt);
+    beginShape();
+    const startI = max(1, tr.length - 28);
+    for (let i = startI; i < tr.length; i++) {
+      const a = tr[i - 1], b = tr[i];
+      const ang = atan2(b.y - a.y, b.x - a.x) + HALF_PI;
+      const wave = sin(i * 0.6 + now * 0.01) * 5;
+      vertex(b.x + cos(ang) * (off + wave), b.y + sin(ang) * (off + wave));
+    }
+    endShape();
+  }
 }
 
 function takeSnapshot() {
@@ -1209,7 +1422,7 @@ function startAttack() {
   const r = sideRect(result.loser.side);
   anim = makeAnim(result.weapon, r.x, r.w, result.target);
   anim.id = ++animCounter;
-  outEvents.push({ n: 'anim', v: { ...anim } }); // guest plays the same animation
+  if (isHost()) outEvents.push({ n: 'anim', v: { ...anim } }); // guest plays the same animation
   setState('ATTACK');
 
   const w = result.winner;
@@ -1268,6 +1481,7 @@ function makeAnim(weapon, x, w, target) {
 }
 
 function drawLoserPanel(now) {
+  if (state === 'CHASE') return; // the freeze only shows once the loser is caught
   if (!frozen || !result) return;
   const x = result.loser.side === 'left' ? 0 : width / 2;
   const w = width / 2;
@@ -1717,14 +1931,9 @@ function drawHome(now) {
   outlined('VS', width / 2, cardY + cardH / 2, 96, [255, 255, 255]);
 
   const by = cardY + cardH + 40;
-  glossyButton(width / 2 - 285, by, 230, 70, BTN_YELLOW, 'LOCAL', '2 players · 1 camera', NAVY, startLocal);
-  textAlign(CENTER, CENTER);
-  textFont(TITLE_FONT);
-  textSize(24);
-  fill(...NAVY);
-  noStroke();
-  text('OR', width / 2 - 15, by + 38);
-  glossyButton(width / 2 + 25, by, 260, 70, BTN_NAVY, 'ONLINE', 'play with a room code', [255, 255, 255], openOnline);
+  glossyButton(width / 2 - 368, by, 228, 70, BTN_YELLOW, 'LOCAL', '2 players · 1 camera', NAVY, startLocal);
+  glossyButton(width / 2 - 120, by, 240, 70, BTN_NAVY, 'ONLINE', 'play with a room code', [255, 255, 255], openOnline);
+  glossyButton(width / 2 + 140, by, 228, 70, BTN_GREEN, 'TOURNAMENT', '4, 8 or 16 players', [255, 255, 255], openTourneySetup);
 
   textFont(BODY_FONT);
   textStyle(BOLD);
@@ -1950,7 +2159,7 @@ function drawAttackArrow(now) {
   const w = result.winner, l = result.loser;
   const dir = l.side === 'right' ? 1 : -1;
   const bob = a11y.calm ? 0 : sin(now * 0.012) * 14;
-  const word = `GO ATTACK ${l.id.toUpperCase()}!`;
+  const word = `FINISH ${l.id.toUpperCase()}!`;
   const y = height - 112;
   push();
   textFont(TITLE_FONT);
@@ -2057,8 +2266,9 @@ function promptText() {
     case 'READY': return 'Both fighters: make a FIST';
     case 'COUNTDOWN': return `Pump your fists TOGETHER!   ${beatCount} / 3`;
     case 'READING': return 'THROW!';
+    case 'CHASE': return 'THE CHASE IS ON! (1 in 3 get away...)';
     case 'ATTACK_PROMPT': {
-      if (role === 'local' || result.winner.id === myId) return 'Reach across and touch their frozen hand';
+      if (role === 'local' || result.winner.id === myId) return 'FINISH THEM: reach across and touch their frozen hand';
       return `Uh oh... ${result.winner.label} is coming for you. Brace yourself!`;
     }
   }
@@ -2088,7 +2298,7 @@ function drawHands(now) {
     }
 
     // a small symbol above the hand shows what the camera reads it as
-    if (p.gesture && !['ATTACK_PROMPT', 'ATTACK'].includes(state)) {
+    if (p.gesture && !['CHASE', 'ATTACK_PROMPT', 'ATTACK'].includes(state)) {
       let topY = height;
       for (const q of p.pts) topY = min(topY, q.y);
       const cy = max(CFG.BAR_H + 30, topY - 34);
@@ -2110,6 +2320,603 @@ function drawHands(now) {
       strokeWeight(5);
       circle(p.center.x, p.center.y, p.size * 2 + age * 0.4);
     }
+  }
+}
+
+// ============================================================
+//  TOURNAMENT (local only: everyone takes turns in front of one camera)
+//  setup (4 / 8 / 12) -> sign-up (hand photos one by one) -> random bracket
+//  -> each match plays like a normal LOCAL match -> winners advance -> champion
+//  4, 8 or 16 players: every round splits evenly, so nobody gets a bye.
+// ============================================================
+function newTourney() {
+  return {
+    size: 8, players: [], rounds: [], cur: null, frames: 0, cooldownUntil: 0, champion: null, labels: null,
+    slots: null,      // which bracket slot is fighting in each corner right now
+    online: false,    // TWO COMPUTERS: fighters can sign up and fight from either computer
+    netRole: null,    // 'host' or 'guest' (the host keeps the official bracket)
+    savedRole: null,  // set while an online computer runs a one-camera match by itself
+    photos: [],       // guest only: hand photos received from the host, by player number
+  };
+}
+
+function openTourneySetup() {
+  initAudio();
+  resetPeer();
+  role = 'local'; myId = 'blue'; oppId = 'red';
+  closeModals();
+  tourney = newTourney();
+  rounds = 3; // shorter matches keep a tournament moving (players can change it)
+  state = 'TOURNEY_SETUP';
+}
+
+// ---- TWO COMPUTERS ----
+// The host keeps the official tournament. Either computer can press any button:
+// the guest's presses are sent to the host as commands, and the host sends back
+// the whole tournament ('tsync') plus each new hand photo ('tphoto').
+// Matches: one fighter on each computer -> a normal online match.
+// Both fighters at the same computer -> that computer plays it as a LOCAL match
+// (both hands, one camera) while the other computer watches its live video.
+const T_MSGS = ['twant', 'tcmd', 'tsync', 'tphoto', 'tsign', 'tmatch', 'taway', 'tlocal', 'tresult'];
+function tNet() { return !!(tourney && tourney.online && connected); }
+function tIsHost() { return tNet() && tourney.netRole === 'host'; }
+
+function tcmd(cmd, v) {
+  if (tNet() && tourney.netRole === 'guest' && role === 'guest') send({ t: 'tcmd', cmd, v });
+  else doTcmd(cmd, v);
+}
+
+function doTcmd(cmd, v) {
+  if (!tourney) return;
+  if (cmd === 'size' && state === 'TOURNEY_SETUP' && [4, 8, 16].includes(v)) tourney.size = v;
+  else if (cmd === 'rounds' && state === 'TOURNEY_SETUP') rounds = constrain(rounds + (v > 0 ? 2 : -2), 3, 11);
+  else if (cmd === 'signup' && state === 'TOURNEY_SETUP') startSignup();
+  else if (cmd === 'undo' && state === 'TOURNEY_SIGNUP') undoSignup();
+  else if (cmd === 'fight' && state === 'TOURNEY_BRACKET') { startTourneyMatch(); return; }
+  else if (cmd === 'next' && state === 'MATCH_OVER') { tourneyAfterMatch(); return; }
+  else return;
+  tSync();
+}
+
+function tourneyNext() {
+  if (role === 'guest') send({ t: 'tcmd', cmd: 'next' });
+  else doTcmd('next');
+}
+
+const T_SCREENS = ['TOURNEY_SETUP', 'TOURNEY_SIGNUP', 'TOURNEY_BRACKET'];
+function tSync() {
+  if (!tIsHost()) return;
+  send({
+    t: 'tsync', size: tourney.size, rounds,
+    screen: T_SCREENS.includes(state) ? state : null,
+    players: tourney.players.map((p) => ({ name: p.name, home: p.home })),
+    bracket: tourney.rounds.map((rd) => rd.map((m) => ({ a: m.a, b: m.b, w: m.w }))),
+    champion: tourney.champion,
+  });
+}
+
+function onTourneyMsg(d) {
+  const host = role === 'host' || (tourney && tourney.netRole === 'host');
+  if (host) {
+    if (d.t === 'twant' && !playing() && state !== 'MATCH_OVER') {
+      if (!tourney) {
+        tourney = newTourney();
+        tourney.online = true; tourney.netRole = 'host';
+        rounds = 3; timers = []; banner.text = '';
+        state = 'TOURNEY_SETUP';
+      }
+      tSync();
+    } else if (!tourney) return;
+    else if (d.t === 'tcmd') doTcmd(d.cmd, d.v);
+    else if (d.t === 'tsign' && typeof d.data === 'string') addSignup('guest', d.data);
+    else if (d.t === 'tresult' && state === 'TOURNEY_AWAY') {
+      recordResult(d.r, d.m, d.w);
+      clearTourneyMatch();
+      state = 'TOURNEY_BRACKET';
+      celebrateChampion();
+      tSync();
+    }
+    return;
+  }
+  // ---- guest ----
+  if (!tourney) { tourney = newTourney(); }
+  tourney.online = true; tourney.netRole = 'guest';
+  if (d.t === 'tsync') applyTSync(d);
+  else if (d.t === 'tphoto') {
+    if (typeof d.data !== 'string' || !d.data.startsWith('data:image/jpeg') || !(d.i >= 0 && d.i < 16)) return;
+    loadImage(d.data, (img) => {
+      if (!tourney) return;
+      tourney.photos[d.i] = img;
+      const tp = tourney.players[d.i];
+      if (tp) { tp.portrait = img; tp.portraitGray = null; }
+    });
+  } else if (d.t === 'tmatch') { assignMatch(d.r, d.m); resetPlayers(); }
+  else if (d.t === 'taway') enterAway(d.r, d.m);
+  else if (d.t === 'tlocal') playLocalMatch(d.r, d.m);
+}
+
+function applyTSync(d) {
+  const before = state;
+  tourney.size = d.size;
+  rounds = d.rounds;
+  tourney.players = d.players.map((m, i) => ({ name: m.name, home: m.home, portrait: tourney.photos[i] || null }));
+  tourney.rounds = d.bracket;
+  const hadChamp = tourney.champion !== null;
+  tourney.champion = d.champion;
+  if (!d.screen) return;
+  if (playing() || before === 'MATCH_OVER' || before === 'TOURNEY_AWAY') clearTourneyMatch();
+  if (d.screen === 'TOURNEY_SIGNUP' && before !== 'TOURNEY_SIGNUP') { tourney.frames = 0; tourney.cooldownUntil = millis() + 800; }
+  if (d.screen === 'TOURNEY_BRACKET' && before === 'TOURNEY_SIGNUP') bell();
+  state = d.screen;
+  tourney.cur = null;
+  if (!hadChamp) celebrateChampion();
+}
+
+function celebrateChampion() {
+  if (tourney.champion === null) return;
+  dingDingDing();
+  flashAlpha = a11y.calm ? 0 : 200;
+}
+
+// ring colour for a fighter: in a two-computer tournament it shows WHICH computer they're at
+function homeRing(tp) {
+  if (!tourney || !tourney.online || !tp.home) return [200, 204, 216];
+  return tp.home === 'host' ? players.red.rgb : players.blue.rgb;
+}
+
+function drawTourneySetup(now) {
+  sunburst(width / 2, height * 0.46, [255, 198, 41], [255, 174, 18]);
+  frameBorder();
+  iconButton(48, 48, 'home', backToMenu);
+  iconButton(48, 110, 'sound', toggleSound);
+
+  outlined('TOURNAMENT', width / 2, 92, 88, [255, 255, 255]);
+  pill(tourney.online ? 'two computers · sign up and fight from either one' : 'one camera · fighters take turns · winners advance', width / 2, 166, 18, NAVY, [255, 255, 255]);
+
+  // the card
+  const w = 640, h = 462, x = width / 2 - w / 2, y = 200;
+  noStroke();
+  fill(...NAVY);
+  rect(x, y + 10, w, h, 26);
+  fill(255);
+  stroke(...NAVY);
+  strokeWeight(6);
+  rect(x, y, w, h, 26);
+  noStroke();
+  fill(...NAVY);
+  textAlign(CENTER, CENTER);
+  textFont(BODY_FONT);
+  textStyle(BOLD);
+  textSize(15 * uiScale());
+  text('HOW MANY FIGHTERS?', width / 2, y + 30);
+  textStyle(NORMAL);
+  const sizes = [4, 8, 16];
+  sizes.forEach((n, i) => {
+    const bx = width / 2 - 255 + i * 180;
+    glossyButton(bx, y + 50, 150, 70, tourney.size === n ? BTN_YELLOW : BTN_WHITE, String(n), null, NAVY, () => tcmd('size', n));
+  });
+  textFont(BODY_FONT);
+  textStyle(BOLD);
+  textSize(15 * uiScale());
+  fill(...NAVY);
+  text('ROUNDS PER MATCH', width / 2, y + 150);
+  textStyle(NORMAL);
+  const sy = y + 194;
+  iconStep(width / 2 - 80, sy, '−', () => tcmd('rounds', -2), rounds <= 3);
+  iconStep(width / 2 + 80, sy, '+', () => tcmd('rounds', 2), rounds >= 11);
+  fill(255, 244, 194);
+  stroke(...NAVY);
+  strokeWeight(4);
+  rect(width / 2 - 42, sy - 32, 84, 64, 14);
+  noStroke();
+  fill(...NAVY);
+  textFont(TITLE_FONT);
+  textSize(42);
+  text(rounds, width / 2, sy + 4);
+
+  textFont(BODY_FONT);
+  textStyle(BOLD);
+  textSize(15 * uiScale());
+  text('WHERE ARE THE FIGHTERS?', width / 2, y + 252);
+  textStyle(NORMAL);
+  if (connected) {
+    pill(`CONNECTED · room ${roomCode} · you're the ${role === 'host' ? 'RED' : 'BLUE'} computer`, width / 2, y + 296, 18, [45, 190, 78], [255, 255, 255]);
+  } else {
+    glossyButton(width / 2 - 250, y + 270, 240, 58, tourney.online ? BTN_WHITE : BTN_YELLOW, 'ONE COMPUTER', 'everyone takes turns', NAVY, () => { tourney.online = false; });
+    glossyButton(width / 2 + 10, y + 270, 240, 58, tourney.online ? BTN_YELLOW : BTN_WHITE, 'TWO COMPUTERS', 'online, room code', NAVY, () => { tourney.online = true; });
+  }
+  if (tourney.online && !connected) glossyButton(x + 120, y + h - 92, w - 240, 66, BTN_NAVY, 'CONNECT COMPUTERS', null, [255, 255, 255], openOnline);
+  else glossyButton(x + 120, y + h - 92, w - 240, 66, BTN_GREEN, 'SIGN UP FIGHTERS', null, [255, 255, 255], () => tcmd('signup'));
+}
+
+function startSignup() {
+  tourney.photos = [];
+  tourney.players = [];
+  tourney.frames = 0;
+  tourney.cooldownUntil = millis() + 800;
+  for (const p of Object.values(players)) clearHand(p);
+  state = 'TOURNEY_SIGNUP';
+}
+
+// one fighter at a time: hold a hand up, the bar fills, the photo is taken, next!
+function signupTick(now) {
+  if (tourney.players.length >= tourney.size) { tourney.frames = 0; return; }
+  let p = null;
+  if (tNet()) { // two computers: only this computer's own camera
+    const me = players[myId];
+    if (me.pts && me.raw) p = me;
+  } else { // the biggest (closest) hand anywhere in the picture
+    const B = players.blue, R = players.red;
+    if (B.pts && B.raw) p = B;
+    if (R.pts && R.raw && (!p || R.size > p.size)) p = R;
+  }
+  if (now < tourney.cooldownUntil) { tourney.frames = 0; return; }
+  tourney.frames = p ? tourney.frames + 1 : 0;
+  if (tourney.frames >= CFG.CALIBRATE_FRAMES) {
+    const g = snapPortrait(p);
+    tourney.frames = 0;
+    tourney.cooldownUntil = now + 1600; // time for the next person to step up
+    if (tNet() && tourney.netRole === 'guest') {
+      send({ t: 'tsign', data: g.elt.toDataURL('image/jpeg', 0.75) }); // the host adds it and sends it back
+      g.remove();
+      readySound();
+    } else addSignup(tNet() ? 'host' : null, g);
+  }
+}
+
+// host (or one-computer tournament): add a fighter. src = a photo canvas, or a JPEG from the guest
+function addSignup(home, src) {
+  if (state !== 'TOURNEY_SIGNUP' || tourney.players.length >= tourney.size) return;
+  const i = tourney.players.length;
+  const tp = { name: `PLAYER ${i + 1}`, home, portrait: null };
+  let data = null;
+  if (typeof src === 'string') {
+    if (!src.startsWith('data:image/jpeg')) return;
+    data = src;
+    loadImage(src, (img) => { tp.portrait = img; tp.portraitGray = null; });
+  } else {
+    tp.portrait = src;
+    if (tNet()) data = src.elt.toDataURL('image/jpeg', 0.75);
+  }
+  tourney.players.push(tp);
+  readySound();
+  if (data && tNet()) send({ t: 'tphoto', i, data });
+  if (tourney.players.length >= tourney.size) later(900, buildBracket);
+  tSync();
+}
+
+function undoSignup() {
+  if (state !== 'TOURNEY_SIGNUP' || tourney.players.length >= tourney.size) return;
+  const gone = tourney.players.pop();
+  if (gone && gone.portrait && gone.portrait.remove) gone.portrait.remove();
+  tourney.cooldownUntil = millis() + 600;
+}
+
+function drawSignup(now) {
+  const n = tourney.players.length, N = tourney.size;
+  const done = n >= N;
+  noStroke();
+  fill(...NAVY, 230);
+  rect(0, 0, width, 84);
+  outlined(done ? 'EVERYONE IS IN!' : `PLAYER ${n + 1} OF ${N}`, width / 2, 40, 48, GOLD, { weight: 3, drop: 4 });
+  iconButton(48, 42, 'home', backToMenu);
+  iconButton(width - 48, 42, 'sound', toggleSound);
+
+  // status + progress
+  const cooling = now < tourney.cooldownUntil && n > 0 && !done;
+  const msg = done ? 'Shuffling the bracket...' : cooling ? `Got PLAYER ${n}! Next fighter, step up...`
+    : tNet() ? 'Hold your hand up to either computer\'s camera' : 'Hold your hand up to the camera';
+  pill(msg, width / 2, height - 150, 22, [27, 31, 59, 230], [255, 255, 255]);
+  if (!done && !cooling) {
+    const bw = 360;
+    noStroke();
+    fill(27, 31, 59, 200);
+    rect(width / 2 - bw / 2 - 4, height - 116, bw + 8, 20, 10);
+    fill(...GOLD);
+    rect(width / 2 - bw / 2, height - 112, bw * (tourney.frames / CFG.CALIBRATE_FRAMES), 12, 6);
+  }
+
+  // everyone signed up so far
+  const d = N > 8 ? 46 : 54, gap = 10, total = N * d + (N - 1) * gap;
+  const x0 = width / 2 - total / 2 + d / 2, ty = height - 52;
+  noStroke();
+  fill(27, 31, 59, 220);
+  rect(x0 - d / 2 - 14, ty - d / 2 - 10, total + 28, d + 20, 16);
+  for (let i = 0; i < N; i++) {
+    const cx = x0 + i * (d + gap);
+    const tp = tourney.players[i];
+    if (tp) portraitCircle(tp, cx, ty, d, tNet() ? homeRing(tp) : GOLD);
+    else {
+      noFill();
+      stroke(255, 255, 255, 120);
+      strokeWeight(2);
+      circle(cx, ty, d);
+      noStroke();
+      fill(255, 255, 255, 150);
+      textAlign(CENTER, CENTER);
+      textFont(TITLE_FONT);
+      textSize(18);
+      text(i + 1, cx, ty + 2);
+    }
+  }
+  if (n > 0 && !done) glossyButton(width - 190, height - 182, 150, 56, BTN_WHITE, 'UNDO', null, NAVY, () => tcmd('undo'));
+}
+
+function buildBracket() {
+  const N = tourney.players.length;
+  const S = N <= 4 ? 4 : N <= 8 ? 8 : 16;
+  const order = shuffle([...Array(N).keys()]);
+  const byes = S - N;
+  let pairs = [];
+  for (let i = 0; i < byes; i++) pairs.push([order[i], null]);
+  const rest = order.slice(byes);
+  for (let i = 0; i < rest.length; i += 2) pairs.push([rest[i], rest[i + 1]]);
+  pairs = shuffle(pairs);
+  tourney.rounds = [pairs.map(([a, b]) => ({ a, b, w: b === null ? a : null }))];
+  for (let count = pairs.length / 2; count >= 1; count /= 2) {
+    tourney.rounds.push(Array.from({ length: count }, () => ({ a: null, b: null, w: null })));
+  }
+  advanceWinners();
+  for (const p of Object.values(players)) clearHand(p);
+  bell();
+  state = 'TOURNEY_BRACKET';
+  tSync();
+}
+
+// fill each later match with the winners of the two matches that feed it
+function advanceWinners() {
+  const R = tourney.rounds;
+  for (let r = 1; r < R.length; r++) {
+    R[r].forEach((m, i) => {
+      m.a = R[r - 1][2 * i].w;
+      m.b = R[r - 1][2 * i + 1].w;
+    });
+  }
+  const final = R[R.length - 1][0];
+  tourney.champion = final.w;
+}
+
+function nextMatch() {
+  const R = tourney.rounds;
+  for (let r = 0; r < R.length; r++) {
+    for (let m = 0; m < R[r].length; m++) {
+      const x = R[r][m];
+      if (x.w === null && x.a !== null && x.b !== null) return { r, m };
+    }
+  }
+  return null;
+}
+
+// which bracket slot fights in which corner. Online, the fighter at the guest
+// computer is always blue (left) and the one at the host computer red (right).
+function matchSides(mt) {
+  const A = tourney.players[mt.a], B = tourney.players[mt.b];
+  if (tourney.online && A && B && A.home === 'host' && B.home === 'guest') return { blue: mt.b, red: mt.a };
+  return { blue: mt.a, red: mt.b };
+}
+
+function startTourneyMatch() {
+  const nm = nextMatch();
+  if (!nm) return;
+  const mt = tourney.rounds[nm.r][nm.m];
+  const A = tourney.players[mt.a], B = tourney.players[mt.b];
+  if (tNet() && A.home === B.home) {
+    // both fighters are at the same computer: that computer runs a one-camera match
+    if (A.home === 'host') { send({ t: 'taway', r: nm.r, m: nm.m }); playLocalMatch(nm.r, nm.m); }
+    else { send({ t: 'tlocal', r: nm.r, m: nm.m }); enterAway(nm.r, nm.m); }
+    return;
+  }
+  if (tNet()) send({ t: 'tmatch', r: nm.r, m: nm.m });
+  assignMatch(nm.r, nm.m);
+  resetPlayers();
+  startMatch();
+}
+
+// Photos are assigned directly (not with setPortrait) so the tournament keeps them.
+function assignMatch(r, m) {
+  const mt = tourney.rounds[r][m];
+  const sides = matchSides(mt);
+  const A = tourney.players[sides.blue], B = tourney.players[sides.red];
+  tourney.cur = { r, m };
+  tourney.slots = sides;
+  players.blue.portrait = A.portrait; players.blue.portraitGray = null;
+  players.red.portrait = B.portrait; players.red.portraitGray = null;
+  tourney.labels = { blue: A.name, red: B.name };
+  applyPalette();
+}
+
+// an online computer plays a match by itself (both fighters on its camera)
+function playLocalMatch(r, m) {
+  if (!tourney.savedRole) tourney.savedRole = role;
+  role = 'local'; myId = 'blue'; oppId = 'red';
+  clearTourneyMatch();
+  assignMatch(r, m);
+  resetPlayers();
+  startMatch();
+}
+
+function restoreNetRole() {
+  if (!tourney.savedRole) return;
+  role = tourney.savedRole;
+  tourney.savedRole = null;
+  myId = role === 'host' ? 'red' : 'blue';
+  oppId = role === 'host' ? 'blue' : 'red';
+}
+
+// the other computer is running this match: watch its camera
+function enterAway(r, m) {
+  clearTourneyMatch();
+  tourney.cur = { r, m };
+  state = 'TOURNEY_AWAY';
+}
+
+function clearTourneyMatch() {
+  timers = []; result = null; frozen = null; anim = null; chase = null; particles = [];
+  banner.text = '';
+  tourney.labels = null;
+  applyPalette();
+  for (const p of Object.values(players)) { p.portrait = null; p.portraitGray = null; clearHand(p); }
+}
+
+function recordResult(r, m, w) {
+  const mt = tourney.rounds[r] && tourney.rounds[r][m];
+  if (!mt || mt.w !== null || (w !== mt.a && w !== mt.b)) return;
+  mt.w = w;
+  advanceWinners();
+  tourney.cur = null;
+}
+
+function tourneyAfterMatch() {
+  if (!tourney || !tourney.cur || !result || !tourney.slots) return;
+  const { r, m } = tourney.cur;
+  const w = result.winner === players.blue ? tourney.slots.blue : tourney.slots.red;
+  restoreNetRole();
+  recordResult(r, m, w);
+  clearTourneyMatch();
+  state = 'TOURNEY_BRACKET';
+  celebrateChampion();
+  if (tNet()) {
+    if (tourney.netRole === 'guest') send({ t: 'tresult', r, m, w });
+    else tSync();
+  }
+}
+
+function drawAway(now) {
+  const full = { x: 0, y: 0, w: width, h: height };
+  if (remoteVid && remoteVid.readyState >= 2) drawCover(remoteVid, full);
+  else sunburst(width / 2, height * 0.5, [44, 50, 92], [36, 41, 78]);
+  const cur = tourney.cur;
+  const mt = cur && tourney.rounds[cur.r] && tourney.rounds[cur.r][cur.m];
+  noStroke();
+  fill(...NAVY, 230);
+  rect(0, 0, width, 96);
+  if (mt) {
+    const A = tourney.players[mt.a], B = tourney.players[mt.b];
+    portraitCircle(A, width / 2 - 130, 48, 66, homeRing(A));
+    outlined('VS', width / 2, 50, 40, GOLD, { weight: 3, drop: 3 });
+    portraitCircle(B, width / 2 + 130, 48, 66, homeRing(B));
+  }
+  iconButton(48, 48, 'home', backToMenu);
+  iconButton(width - 48, 48, 'sound', toggleSound);
+  pill('Fighting on the other computer: watch them live! The bracket comes back when they finish.', width / 2, height - 50, 20, [27, 31, 59, 230], [255, 255, 255]);
+}
+
+function roundName(count) {
+  return { 1: 'FINAL', 2: 'SEMIFINALS', 4: 'QUARTERFINALS', 8: 'ROUND 1' }[count] || `ROUND OF ${count * 2}`;
+}
+
+function drawBracket(now) {
+  sunburst(width / 2, height * 0.5, [44, 50, 92], [36, 41, 78]);
+  frameBorder();
+  iconButton(48, 48, 'home', backToMenu);
+  iconButton(48, 110, 'sound', toggleSound);
+  const R = tourney.rounds, champ = tourney.champion;
+  outlined(champ !== null ? 'TOURNAMENT CHAMPION' : 'THE BRACKET', width / 2, 52, 52, GOLD, { weight: 3, drop: 4 });
+
+  const nm = nextMatch();
+  const top = 120, bottom = champ !== null ? 600 : 560;
+  const left = 110, right = width - 40;
+  const colW = (right - left) / R.length;
+  // match box = [photo] VS [photo]. Photos are as big as the first round has room for (bigger with fewer players)
+  const pd = constrain((bottom - top) / R[0].length - 20, 30, 72);
+  const boxW = min(pd * 2 + 70, colW - 40), boxH = pd + 12;
+  const centers = []; // [round][match] -> {x, y}
+  R.forEach((round, r) => {
+    const x = left + r * colW + (colW - boxW) / 2;
+    centers[r] = [];
+    textAlign(CENTER, CENTER);
+    textFont(BODY_FONT);
+    textStyle(BOLD);
+    textSize(12);
+    noStroke();
+    fill(201, 198, 214);
+    text(roundName(round.length), x + boxW / 2, top - 14);
+    textStyle(NORMAL);
+    round.forEach((mt, m) => {
+      const cy = top + ((m + 0.5) * (bottom - top)) / round.length;
+      centers[r][m] = { x, y: cy };
+      // lines to the next round
+      if (r < R.length - 1) {
+        const nx = left + (r + 1) * colW + (colW - boxW) / 2;
+        const ny = top + ((floor(m / 2) + 0.5) * (bottom - top)) / R[r + 1].length;
+        stroke(255, 255, 255, 90);
+        strokeWeight(2);
+        noFill();
+        const mx = x + boxW + (nx - x - boxW) / 2; // elbow halfway between the boxes
+        beginShape(); vertex(x + boxW, cy); vertex(mx, cy); vertex(mx, ny); vertex(nx, ny); endShape();
+      }
+      const isNext = nm && nm.r === r && nm.m === m;
+      const h = boxH, d = pd;
+      noStroke();
+      fill(...NAVY);
+      rect(x, cy - h / 2 + 4, boxW, h, 14);
+      fill(255);
+      stroke(...(isNext ? GOLD : NAVY));
+      strokeWeight(isNext ? 4 : 3);
+      rect(x, cy - h / 2, boxW, h, 14);
+      noStroke();
+      textAlign(CENTER, CENTER);
+      textFont(TITLE_FONT);
+      textSize(constrain(pd * 0.38, 14, 24));
+      fill(170, 174, 192);
+      text('VS', x + boxW / 2, cy + 1);
+      // the two hand photos: the winner gets a gold ring, the loser goes gray
+      for (const [slot, xx] of [[mt.a, x + 10 + d / 2], [mt.b, x + boxW - 10 - d / 2]]) {
+        const tp = slot === null ? null : tourney.players[slot];
+        const lost = mt.w !== null && slot !== null && slot !== mt.w;
+        if (tp) portraitCircle(tp, xx, cy, d, mt.w === slot ? GOLD : homeRing(tp), lost);
+        else {
+          noFill();
+          stroke(200, 204, 216);
+          strokeWeight(2);
+          drawingContext.setLineDash([4, 4]);
+          circle(xx, cy, d);
+          drawingContext.setLineDash([]);
+          noStroke();
+          fill(170, 174, 192);
+          textFont(BODY_FONT);
+          textStyle(BOLD);
+          textSize(r === 0 ? 10 : 16);
+          text(r === 0 ? 'BYE' : '?', xx, cy + 1);
+          textStyle(NORMAL);
+          textFont(TITLE_FONT);
+          textSize(15);
+        }
+        if (lost) { stroke(232, 35, 46, 200); strokeWeight(3); line(xx - d * 0.3, cy - d * 0.3, xx + d * 0.3, cy + d * 0.3); noStroke(); }
+      }
+    });
+  });
+
+  if (champ !== null) {
+    // the champion's photo over the bracket
+    const tp = tourney.players[champ];
+    portraitCircle(tp, width / 2 - 200, 646, 84, GOLD);
+    outlined('WINS IT ALL!', width / 2 + 10, 648, 44, GOLD, { weight: 3, drop: 3 });
+    if (frameCount % 3 === 0) spawn(random(width), -10, 2, { spd: 2, g: 0.12, life: 160, size: [6, 12], rect: true, cols: [GOLD, [255, 255, 255], [47, 123, 255], [232, 35, 46]] });
+    glossyButton(width - 250, 612, 200, 62, BTN_WHITE, 'HOME', null, NAVY, backToMenu);
+  } else if (nm) {
+    const mt = R[nm.r][nm.m];
+    const sides = matchSides(mt);
+    const A = tourney.players[sides.blue], B = tourney.players[sides.red];
+    noStroke();
+    fill(...NAVY, 235);
+    rect(110, 590, width - 220, 100, 20);
+    portraitCircle(A, 170, 634, 60, players.blue.rgb);
+    portraitCircle(B, 600, 634, 60, players.red.rgb);
+    outlined(A.name, 215, 634, 26, [255, 255, 255], { align: LEFT, weight: 2, drop: 2 });
+    outlined('VS', 385, 636, 30, GOLD, { weight: 2.5, drop: 3 });
+    outlined(B.name, 555, 634, 26, [255, 255, 255], { align: RIGHT, weight: 2, drop: 2 });
+    textFont(BODY_FONT);
+    textStyle(BOLD);
+    textSize(13);
+    fill(201, 198, 214);
+    textAlign(CENTER, CENTER);
+    const where = !tourney.online ? 'blue stands left, red stands right'
+      : A.home !== B.home ? 'one fighter at each computer'
+      : `both at the ${A.home === 'host' ? 'RED' : 'BLUE'} computer, sharing its camera`;
+    text(`${roundName(R[nm.r].length)} · ${where} · best of ${rounds}`, 385, 680);
+    textStyle(NORMAL);
+    glossyButton(width - 330, 604, 190, 62, BTN_GREEN, 'FIGHT!', null, [255, 255, 255], () => tcmd('fight'));
   }
 }
 
@@ -2141,7 +2948,8 @@ function drawChampion(now) {
   drawTear(lx + 20, ly - 6 + ((now * 0.04) % 34), 13);
   outlined(l.label, lx, ly + 76, 20, [255, 255, 255], { weight: 2, drop: 3 });
 
-  glossyButton(cx - 224, 562, 208, 66, BTN_GREEN, 'REPLAY', null, [255, 255, 255], replay);
+  if (tourney) glossyButton(cx - 224, 562, 208, 66, BTN_GREEN, 'BRACKET', null, [255, 255, 255], tourneyNext);
+  else glossyButton(cx - 224, 562, 208, 66, BTN_GREEN, 'REPLAY', null, [255, 255, 255], replay);
   glossyButton(cx + 16, 562, 208, 66, BTN_WHITE, 'HOME', null, NAVY, backToMenu);
 }
 
@@ -2331,6 +3139,7 @@ function dingDingDing() { for (let i = 0; i < 3; i++) bell(i * 0.38); }
 function tick() { tone(660, 0.12, { type: 'square', vol: 0.08 }); }
 function shootSound() { tone(900, 0.3, { type: 'sawtooth', vol: 0.12, endFreq: 300 }); }
 function thud() { tone(150, 0.5, { vol: 0.5, endFreq: 40 }); hiss(0.35, 0.4, 0, 400); }
+function rumble() { tone(70, 0.22, { vol: 0.22, endFreq: 45 }); hiss(0.18, 0.12, 0, 250); }
 function pressSound() { tone(170, 0.06, { vol: 0.25, endFreq: 90 }); tone(1900, 0.03, { type: 'square', vol: 0.05, delay: 0.035 }); }
 function dudSound() { tone(140, 0.09, { type: 'square', vol: 0.05 }); }
 function readySound() { tone(880, 0.09, { type: 'triangle', vol: 0.15 }); tone(1320, 0.14, { type: 'triangle', vol: 0.15, delay: 0.08 }); }
