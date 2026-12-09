@@ -20,8 +20,10 @@
 
 // ---------- TUNING KNOBS (play with these!) ----------
 const CFG = {
-  W: 1280,               // one 16:9 ring for every mode
-  H: 720,
+  W: 1280,               // the layout was designed at 1280 x 720 (16:9)
+  H: 720,                // the ring is always 720 tall; its WIDTH follows the window's shape:
+  MIN_W: 960,            //   4:3 screens (tablets, small windows) get a 960-wide ring
+  MAX_W: 1600,           //   phones held sideways / ultrawide monitors get up to 1600 (about 20:9)
   BAR_H: 76,             // height of the fight screen's top bar
   PUMP_FACTOR: 0.55,     // how far a fist must drop (in "hand sizes") to count as a pump
   SYNC_WINDOW: 500,      // ms - both pumps must land within this
@@ -160,8 +162,35 @@ function preload() {
   handPose = ml5.handPose({ maxHands: 2, flipped: false }); // 2 for LOCAL mode
 }
 
+let cnv = null; // the p5 canvas
+
+// RESPONSIVE: the ring is 720 units tall and as wide as the window's shape allows,
+// so the cameras and screens fill the window instead of sitting between black bars.
+// Everything is laid out from the centre (width / 2) or the edges, so it adapts.
+function ringSize() {
+  const aspect = window.innerWidth / Math.max(1, window.innerHeight);
+  return { W: Math.round(constrain(CFG.H * aspect, CFG.MIN_W, CFG.MAX_W)), H: CFG.H };
+}
+
+// scale the canvas to fill the window, drawn sharp on big and high-DPI screens
+function fitCanvas() {
+  const s = Math.min(window.innerWidth / width, window.innerHeight / height);
+  const dens = Math.min(2, Math.max(1, s * (window.devicePixelRatio || 1)));
+  if (Math.abs(pixelDensity() - dens) > 0.05) { pixelDensity(dens); strokeJoin(ROUND); }
+  cnv.elt.style.width = Math.floor(width * s) + 'px';
+  cnv.elt.style.height = Math.floor(height * s) + 'px';
+}
+
+function windowResized() {
+  const { W, H } = ringSize();
+  if (W !== width || H !== height) { resizeCanvas(W, H); strokeJoin(ROUND); }
+  fitCanvas();
+}
+
 function setup() {
-  createCanvas(CFG.W, CFG.H);
+  const size = ringSize();
+  cnv = createCanvas(size.W, size.H);
+  fitCanvas();
   video = createCapture(VIDEO);
   video.size(640, 480);
   video.hide();
@@ -1917,11 +1946,17 @@ function drawHome(now) {
   push();
   textFont(TITLE_FONT);
   textSize(118);
+  const full = textWidth('THROW HANDS');
+  pop();
+  const ts = min(118, (118 * (width - 240)) / full); // shrink on narrow screens so it clears the side buttons
+  push();
+  textFont(TITLE_FONT);
+  textSize(ts);
   const wThrow = textWidth('THROW '), wHands = textWidth('HANDS');
   pop();
   const tx = width / 2 - (wThrow + wHands) / 2;
-  outlined('THROW', tx, top + 92, 118, players.red.rgb, { align: LEFT });
-  outlined('HANDS', tx + wThrow, top + 92, 118, players.blue.rgb, { align: LEFT });
+  outlined('THROW', tx, top + 92, ts, players.red.rgb, { align: LEFT });
+  outlined('HANDS', tx + wThrow, top + 92, ts, players.blue.rgb, { align: LEFT });
 
   const cardW = 240, cardH = 256, cardY = top + 176;
   const inBlue = fighterCard(width / 2 - 231 - cardW / 2, cardY, cardW, cardH, players.blue);
@@ -2199,6 +2234,7 @@ function arrowShape(ox, oy) {
 }
 
 function drawFightHUD(now) {
+  const narrow = width < 1180; // 4:3-ish screens: shorter corner names so the bar fits
   // top bar
   noStroke();
   fill(...NAVY, a11y.contrast ? 255 : 235);
@@ -2210,10 +2246,11 @@ function drawFightHUD(now) {
     textFont(TITLE_FONT);
     textSize(26);
     const nx = left ? pcx + 42 : pcx - 42;
+    const name = narrow ? p.label.replace(' CORNER', '') : p.label;
     fill(255);
     textAlign(left ? LEFT : RIGHT, CENTER);
-    text(p.label, nx, CFG.BAR_H / 2 + 3);
-    const dotsX = left ? nx + textWidth(p.label) + 18 : nx - textWidth(p.label) - 18;
+    text(name, nx, CFG.BAR_H / 2 + 3);
+    const dotsX = left ? nx + textWidth(name) + 18 : nx - textWidth(name) - 18;
     for (let i = 0; i < roundsToWin(); i++) {
       const dx = left ? dotsX + i * 26 + 9 : dotsX - i * 26 - 9;
       stroke(255);
@@ -2234,8 +2271,9 @@ function drawFightHUD(now) {
   fill(201, 198, 214);
   text(`BEST OF ${rounds}`, width / 2, CFG.BAR_H / 2 + 22);
   textStyle(NORMAL);
-  iconButton(width / 2 - 140, CFG.BAR_H / 2 - 2, 'sound', toggleSound);
-  iconButton(width / 2 + 140, CFG.BAR_H / 2 - 2, 'home', backToMenu);
+  const io = narrow ? 112 : 140;
+  iconButton(width / 2 - io, CFG.BAR_H / 2 - 2, 'sound', toggleSound);
+  iconButton(width / 2 + io, CFG.BAR_H / 2 - 2, 'home', backToMenu);
 
   // last throw tiles in the bottom corners (symbols instead of words)
   for (const p of [players.blue, players.red]) {
@@ -2617,7 +2655,7 @@ function drawSignup(now) {
   }
 
   // everyone signed up so far
-  const d = N > 8 ? 46 : 54, gap = 10, total = N * d + (N - 1) * gap;
+  const gap = 10, d = min(54, (width - 160) / N - gap), total = N * d + (N - 1) * gap;
   const x0 = width / 2 - total / 2 + d / 2, ty = height - 52;
   noStroke();
   fill(27, 31, 59, 220);
@@ -2898,14 +2936,17 @@ function drawBracket(now) {
     const mt = R[nm.r][nm.m];
     const sides = matchSides(mt);
     const A = tourney.players[sides.blue], B = tourney.players[sides.red];
+    const fightX = width - 330;                 // FIGHT! button, near the right edge
+    const ax = 170, bx = min(600, fightX - 50), vx = (ax + bx) / 2;
+    const ns = width < 1180 ? 21 : 26;          // smaller names on narrow screens
     noStroke();
     fill(...NAVY, 235);
     rect(110, 590, width - 220, 100, 20);
-    portraitCircle(A, 170, 634, 60, players.blue.rgb);
-    portraitCircle(B, 600, 634, 60, players.red.rgb);
-    outlined(A.name, 215, 634, 26, [255, 255, 255], { align: LEFT, weight: 2, drop: 2 });
-    outlined('VS', 385, 636, 30, GOLD, { weight: 2.5, drop: 3 });
-    outlined(B.name, 555, 634, 26, [255, 255, 255], { align: RIGHT, weight: 2, drop: 2 });
+    portraitCircle(A, ax, 634, 60, players.blue.rgb);
+    portraitCircle(B, bx, 634, 60, players.red.rgb);
+    outlined(A.name, ax + 45, 634, ns, [255, 255, 255], { align: LEFT, weight: 2, drop: 2 });
+    outlined('VS', vx, 636, 30, GOLD, { weight: 2.5, drop: 3 });
+    outlined(B.name, bx - 45, 634, ns, [255, 255, 255], { align: RIGHT, weight: 2, drop: 2 });
     textFont(BODY_FONT);
     textStyle(BOLD);
     textSize(13);
@@ -2914,9 +2955,9 @@ function drawBracket(now) {
     const where = !tourney.online ? 'blue stands left, red stands right'
       : A.home !== B.home ? 'one fighter at each computer'
       : `both at the ${A.home === 'host' ? 'RED' : 'BLUE'} computer, sharing its camera`;
-    text(`${roundName(R[nm.r].length)} · ${where} · best of ${rounds}`, 385, 680);
+    text(`${roundName(R[nm.r].length)} · ${where} · best of ${rounds}`, vx, 680);
     textStyle(NORMAL);
-    glossyButton(width - 330, 604, 190, 62, BTN_GREEN, 'FIGHT!', null, [255, 255, 255], () => tcmd('fight'));
+    glossyButton(fightX, 604, 190, 62, BTN_GREEN, 'FIGHT!', null, [255, 255, 255], () => tcmd('fight'));
   }
 }
 
