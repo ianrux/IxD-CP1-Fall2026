@@ -1235,7 +1235,7 @@ function startChase() {
   const top = CFG.BAR_H + 90, bot = height - 130, lft = 110, rgt = width - 110;
   const pts = [{ x: result.target.x, y: result.target.y }];
   let right = L.side === 'right';
-  for (let i = 0; i < 5; i++) { // zig-zag across the ring
+  for (let i = 0; i < 5; i++) { // zig-zag across the ring (only scissors use this crazy route)
     right = !right;
     pts.push({ x: right ? random(width / 2 + 60, rgt) : random(lft, width / 2 - 60), y: random(top, bot) });
   }
@@ -1292,15 +1292,9 @@ function drawChase(now) {
   const tt = constrain(t, 0, 1);
   const caughtNow = !c.escaped && tt >= c.catchT;
   const u = c.escaped ? tt : min(tt, c.catchT);
-  const lag = c.escaped ? 0.2 + 0.06 * tt : 0.2 * (1 - smoothstep01((tt - 0.4) / (c.catchT - 0.4)));
-  const prey = chasePath(c, u);
-  let hunter;
-  if (u - lag >= 0) hunter = chasePath(c, u - lag);
-  else {
-    const start = chasePath(c, 0), s = constrain((u - lag + 0.2) / 0.2, 0, 1);
-    hunter = { x: lerp(c.from.x, start.x, s), y: lerp(c.from.y, start.y, s) };
-  }
-  if (caughtNow) hunter = { x: prey.x, y: prey.y };
+  const { prey, hunter, tilt } =
+    c.weapon === 'rock' ? rockChase(c, u) : c.weapon === 'paper' ? paperChase(c, u) : scissorsChase(c, u, tt);
+  if (caughtNow && c.weapon !== 'paper') { hunter.x = prey.x; hunter.y = prey.y; }
 
   // the trail behind the chaser
   c.trail = c.trail || [];
@@ -1313,7 +1307,7 @@ function drawChase(now) {
 
   if (c.weapon === 'scissors') {
     snipTrail(c.trail);
-    if (moving && (!c.lastFx || now - c.lastFx > 170)) { snip(); c.lastFx = now; }
+    if (moving && (!c.lastFx || now - c.lastFx > 110)) { snip(); c.lastFx = now; }
   } else if (c.weapon === 'rock') {
     if (moving) {
       if (!a11y.calm) shakeAmt = max(shakeAmt, 4); // the ground shakes
@@ -1322,11 +1316,13 @@ function drawChase(now) {
     }
   } else if (c.weapon === 'paper') {
     windTrail(c.trail, now);
-    if (moving && (!c.lastFx || now - c.lastFx > 450)) { swoosh(); c.lastFx = now; }
+    if (moving && (!c.lastFx || now - c.lastFx > 900)) { swoosh(); c.lastFx = now; }
   }
 
-  // the loser's object runs (and gets squashed when it's caught)
-  if (prey.x > -150 && prey.x < width + 150) drawPrey(c, prey.x, prey.y + (caughtNow ? 0 : bob), 1, now, !caughtNow, caughtNow);
+  // the loser's object runs (and gets squashed when it's caught). A rock just sits and trembles
+  // while the paper drifts in: it's too heavy to run.
+  const preyBob = caughtNow ? 0 : c.weapon === 'paper' ? sin(now * 0.09) * 2 : bob;
+  if (prey.x > -150 && prey.x < width + 150) drawPrey(c, prey.x, prey.y + preyBob, 1, now, !caughtNow && !(c.escaped && tt > 0.7), caughtNow);
 
   // the winner's object chases
   push();
@@ -1338,17 +1334,83 @@ function drawChase(now) {
     drawScissors(hunter.x, hunter.y, heading, abs(sin(now * 0.03)), c.wrgb, 1.8);
   } else {
     translate(hunter.x, hunter.y);
-    rotate(sin(now * 0.012) * 0.35); // fluttering on the wind
+    rotate(tilt || 0); // a gentle sway on the breeze, not a spin
     drawWeapon('paper', 0, 0, 80, c.wrgb);
   }
   pop();
 
   if (caughtNow && !c.hit) { // the moment of the catch
     c.hit = true;
-    thud();
-    if (!a11y.calm) shakeAmt = 14;
-    spawn(prey.x, prey.y, 26, { spd: 7, g: 0.15, life: 40, size: [5, 10], cols: [GOLD, [255, 255, 255], c.wrgb] });
+    if (c.weapon === 'paper') { // paper settles over the rock: a soft landing
+      swoosh();
+      tone(220, 0.25, { vol: 0.25, endFreq: 140 });
+      if (!a11y.calm) shakeAmt = 4;
+      spawn(prey.x, prey.y + 30, 14, { spd: 3, g: 0.05, life: 45, size: [4, 8], cols: [[255, 255, 255], c.wrgb] });
+    } else {
+      thud();
+      if (!a11y.calm) shakeAmt = 14;
+      spawn(prey.x, prey.y, 26, { spd: 7, g: 0.15, life: 40, size: [5, 10], cols: [GOLD, [255, 255, 255], c.wrgb] });
+    }
   }
+}
+
+// SCISSORS: the craziest. The loser's object zig-zags all over the ring and the scissors snip after it.
+function scissorsChase(c, u, tt) {
+  const lag = c.escaped ? 0.2 + 0.06 * tt : 0.2 * (1 - smoothstep01((tt - 0.4) / (c.catchT - 0.4)));
+  const prey = chasePath(c, u);
+  let hunter;
+  if (u - lag >= 0) hunter = chasePath(c, u - lag);
+  else {
+    const start = chasePath(c, 0), s = constrain((u - lag + 0.2) / 0.2, 0, 1);
+    hunter = { x: lerp(c.from.x, start.x, s), y: lerp(c.from.y, start.y, s) };
+  }
+  return { prey, hunter };
+}
+
+// ROCK: a straight line. The scissors run flat out for the edge; the rock rolls after them.
+function rockChase(c, u) {
+  const T = c.pts[0], F = c.from;
+  const dir = T.x >= F.x ? 1 : -1;
+  const edge = dir > 0 ? width - 90 : 90;
+  const L = abs(edge - T.x), G = abs(T.x - F.x);
+  let sp, sh;
+  if (c.escaped) { // the prey makes it off the edge; the rock runs out of steam
+    sp = (L + 260) * pow(u, 0.7);
+    sh = (G + sp) * 0.8 * pow(u, 1.4);
+  } else { // the rock closes the gap right at the catch
+    const k = u / c.catchT;
+    sp = L * pow(k, 0.6); // the prey bolts right away
+    sh = (G + sp) * pow(k, 1.6);
+  }
+  const y = T.y;
+  return {
+    prey: { x: T.x + dir * sp, y },
+    hunter: { x: F.x + dir * sh, y: lerp(F.y, y, smoothstep01(u / 0.2)) }, // drops onto the line, then straight
+  };
+}
+
+// PAPER: drifts slowly across on the wind toward the rock, swaying gently.
+// Caught = it lands on the rock and covers it. Escaped = a gust carries it up and away.
+function paperChase(c, u) {
+  const T = c.pts[0], F = c.from;
+  const dir = T.x >= F.x ? 1 : -1;
+  let x, y, e;
+  if (!c.escaped) {
+    e = 0.5 - 0.5 * cos(PI * min(u / c.catchT, 1)); // ease in and out: it settles softly
+    const cx = (F.x + T.x) / 2, cy = min(F.y, T.y) - 150;     // a lazy arc
+    x = sq(1 - e) * F.x + 2 * (1 - e) * e * cx + sq(e) * T.x;
+    y = sq(1 - e) * F.y + 2 * (1 - e) * e * cy + sq(e) * (T.y - 12);
+  } else {
+    e = u;
+    const cx = T.x, cy = T.y - 230;                            // sails right over the rock...
+    const ex = dir > 0 ? width + 220 : -220, ey = T.y - 300;   // ...and off the edge
+    x = sq(1 - e) * F.x + 2 * (1 - e) * e * cx + sq(e) * ex;
+    y = sq(1 - e) * F.y + 2 * (1 - e) * e * cy + sq(e) * ey;
+  }
+  const settle = c.escaped ? 1 : 1 - e; // the sway calms down as it lands
+  y += sin(e * TWO_PI * 2) * 34 * settle;
+  const tilt = sin(e * TWO_PI * 2 + 0.8) * 0.22 * settle;
+  return { prey: { x: T.x, y: T.y }, hunter: { x, y }, tilt };
 }
 
 function drawPrey(c, x, y, sc, now, scared, squashed = false) {
