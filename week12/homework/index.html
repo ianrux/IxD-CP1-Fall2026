@@ -56,6 +56,16 @@
     .play .url { display: block; margin-top: 14px; font-size: 14px; color: #B9C0D6; word-break: break-all; }
     .toc { font-size: 15px; color: var(--muted); margin: 28px 0 0; }
     .toc a { margin-right: 14px; white-space: nowrap; }
+    .tabs { display: flex; gap: 6px; margin: 8px 0 28px; border-bottom: 2px solid var(--rule); flex-wrap: wrap; }
+    .tabs button { font: 600 16px/1.2 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--muted); background: transparent;
+                   border: 2px solid transparent; border-bottom: 0; border-radius: 8px 8px 0 0; padding: 10px 18px; margin-bottom: -2px; cursor: pointer; }
+    .tabs button:hover { color: var(--ink); }
+    .tabs button[aria-selected="true"] { color: var(--ink); background: var(--card); border-color: var(--rule); border-bottom: 2px solid var(--card); }
+    .tabs button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+    [role="tabpanel"] > h2:first-child { margin-top: 24px; }
+    .zoom { display: block; position: relative; }
+    .zoom::after { content: "open full size"; position: absolute; right: 8px; bottom: 8px; font-size: 12px; font-weight: 700; background: rgba(27,42,58,.8); color: #fff; padding: 2px 8px; border-radius: 999px; }
+    .grid.two.tall img { aspect-ratio: auto; }
     .tag { display: inline-block; font-size: 12px; font-weight: 700; letter-spacing: .04em; padding: 1px 8px; border-radius: 999px; background: #E3EBF3; color: var(--muted); vertical-align: 3px; margin-left: 6px; }
   </style>
 </head>
@@ -65,12 +75,19 @@
   <h1>GIXD-503: Throw Hands by Ian Robinson</h1>
   <p class="lead">Rock paper scissors played with bare hands in front of a webcam, staged like a boxing match. Nothing is plugged into the computer: the only controller is your hands, read by machine learning.</p>
 
-  <!-- DEMO VIDEO: export your screen recording as assets/demo.mp4 (MP4, H.264). Keep it under ~50 MB for GitHub. -->
-  <video class="media" controls playsinline preload="metadata" poster="assets/mockup-home.jpg">
+  <div class="tabs" role="tablist" aria-label="Sections">
+    <button role="tab" id="tab-game" aria-controls="panel-game" aria-selected="true">The game</button>
+    <button role="tab" id="tab-code" aria-controls="panel-code" aria-selected="false" tabindex="-1">Reading the code</button>
+  </div>
+
+  <div role="tabpanel" id="panel-game" aria-labelledby="tab-game">
+
+  <!-- DEMO VIDEO (Dec 15): assets/demo.mp4, 1080p H.264 -->
+  <video class="media" controls playsinline preload="metadata" poster="assets/demo-poster.jpg">
     <source src="assets/demo.mp4" type="video/mp4">
     Your browser can't play this video. <a href="assets/demo.mp4">Download the demo</a>.
   </video>
-  <p class="caption">Demo: calibrating hands on the home screen, a local match, and the champion screen. <a href="#play">Play it yourself</a> at the bottom of this page.</p>
+  <p class="caption">Demo: an online match between two computers: pumping fists for the countdown, the chase after each win, and a paper finishing move to end the match. <a href="#play">Play it yourself</a> at the bottom of this page.</p>
 
   <nav class="toc" aria-label="On this page">
     <a href="#proposal">Proposal</a><a href="#ideation">Ideation</a><a href="#process">Process</a><a href="#flow">Game flow</a><a href="#how">How it works</a><a href="#online">Online play</a><a href="#accessibility">Accessibility</a><a href="#log">Build log</a><a href="#learned">What I learned</a><a href="#play">Play</a>
@@ -88,7 +105,9 @@
     <li>The screen flashes SHOOT and each player throws rock, paper or scissors.</li>
     <li>The loser's half of the screen freezes into a gray still frame, their hand covered by what they threw.</li>
     <li>The winner's hand becomes their weapon. They reach across the screen and physically touch the frozen hand to attack: a rock smashes and cracks the image, paper wraps over it, scissors cut it in half.</li>
+    <li>Every win starts a chase around the ring, and 1 time in 3 the loser escapes. On the match-winning round, a caught loser freezes and the announcer calls "FINISH THEM!"</li>
     <li>Best of 5 by default (3 to 11 rounds). The winner gets a CHAMPION screen and a triple bell: "DING DING DING!"</li>
+    <li><b>Tournament mode:</b> 4, 8 or 16 players sign up with hand photos one by one, get shuffled into a bracket, and take turns in front of the camera until one champion is left.</li>
   </ul>
 
   <h3>Why it fits the brief</h3>
@@ -257,7 +276,7 @@
         <text x="292" y="216" font-weight="600">SHOOT!</text><text x="292" y="233" font-size="11.5" fill="#556275">one beat later</text>
         <text x="112" y="216" font-weight="600">Read the throws</text><text x="112" y="233" font-size="11.5" fill="#556275">0.7 s majority vote</text>
         <text x="112" y="354">Someone won?</text>
-        <text x="292" y="346" font-weight="600">Loser freezes</text><text x="292" y="363" font-size="11.5" fill="#556275">hand covered by throw</text>
+        <text x="292" y="346" font-weight="600">The chase</text><text x="292" y="363" font-size="11.5" fill="#556275">caught, then frozen</text>
         <text x="472" y="346" font-weight="600">Winner attacks</text><text x="472" y="363" font-size="11.5" fill="#556275">touch the frozen hand</text>
         <text x="652" y="354">Enough wins?</text>
         <text x="652" y="466" font-weight="600">Champion</text><text x="652" y="483" font-size="11.5">DING DING DING</text>
@@ -271,7 +290,7 @@
       </g>
     </svg>
   </div>
-  <p>A draw or an unreadable throw sends both players back to making a fist. A win plays the attack, then the next round starts, until one corner has won more than half the rounds.</p>
+  <p>A draw or an unreadable throw sends both players back to making a fist. After a win, the chase decides whether it counts: one time in three the loser escapes and the round is replayed. A caught loser scores the round for the winner, and on the match-winning round freezes and gets the finishing move, then the next round starts, until one corner has won more than half the rounds.</p>
 
   <!-- ====================================================== -->
   <h2 id="how">How it works</h2>
@@ -285,7 +304,9 @@
   <p>The throw is decided by majority vote over about 0.7 seconds after SHOOT, so one glitchy frame can't change it.</p>
   <p><b>Counting the beat.</b> The game tracks the center of each hand. A pump counts when the fist drops by about half a hand's length and comes back up. A beat only counts when both players pump within half a second of each other. A ring pops around each hand on every pump so players can see whether they're in sync. After three synced beats, SHOOT lands one beat later, at whatever tempo the players set.</p>
   <p><b>Calibration.</b> Holding a hand up for about two-thirds of a second snaps a square photo cropped around that hand, straight from the camera. That photo is the fighter's portrait on every screen, through replays and the champion screen.</p>
-  <p><b>The attack.</b> When the loser freezes, the game saves where their hand was. The winner's live hand is drawn as their weapon. When it gets close enough to touch the frozen hand, the attack animation plays at that spot.</p>
+  <p><b>The chase.</b> After a winning throw, the loser's object jumps out of their hand and the winner's object goes after it, and each one moves its own way. Scissors are the wildest: the prey zig-zags all over the ring and the scissors snip after it, leaving a cut trail. Rock is a straight line: the prey bolts for the edge and the rock rolls after it, shaking the screen. Paper is the calm one: it drifts across on the wind with a gentle sway and lands on top of the rock, covering it. One time in three the loser escapes: the prey makes it off the edge, or, for paper, a gust carries the paper over the rock and away. Then the round is replayed without a point. All three take the same amount of time. Online, the host's computer rolls the dice and sends the same chase to both screens.</p>
+  <p><b>The attack.</b> Only on the match-winning round: once caught, the loser freezes ("FINISH THEM!"), and the game saves where their hand was. The winner's live hand is drawn as their weapon. When it gets close enough to touch the frozen hand, the attack animation plays at that spot.</p>
+  <p><b>Tournaments.</b> Players sign up one at a time by holding a hand up, and each photo is saved with their player number. The bracket is shuffled randomly. Sizes are 4, 8 or 16, so every round splits evenly and nobody gets a bye. (An early version allowed 12 players, which meant 4 random first-round byes.) Each match is a normal local match with the two fighters' photos and names, and the winner moves along the bracket. With TWO COMPUTERS, either computer can sign people up and press any button. The host keeps the official bracket and sends it, plus each new hand photo, to the other computer. If a match has one fighter at each computer, it's a normal online match. If both fighters are at the same computer, that computer runs it as a one-camera match and the other computer watches its live video. The bracket shows each fighter's hand photo, ringed in the color of the computer they're at. Three or more computers would need one host relaying everyone's video, which is a much bigger build.</p>
   <p><b>Sound.</b> The bell, button clicks, beat ticks, thud and snips are generated in code with the Web Audio API. The background music is a looping track that drops to half volume during a fight.</p>
 
   <!-- ====================================================== -->
@@ -339,7 +360,7 @@
 
   <!-- ====================================================== -->
   <h2 id="log">Build log</h2>
-  <p>The prototype went through twelve versions. Each one came from playtesting the last and fixing what felt wrong.</p>
+  <p>The prototype went through fourteen versions. Each one came from playtesting the last and fixing what felt wrong.</p>
   <figure>
     <a href="assets/dev-pop-error.jpg"><img src="assets/dev-pop-error.jpg" alt="The p5 web editor showing the first prototype frozen on the IN THE RED CORNER banner, with TypeError: pop is not a function in the console" loading="lazy"></a>
     <figcaption>Version 2 in progress: the first prototype froze on its first banner with "TypeError: pop is not a function."</figcaption>
@@ -360,6 +381,12 @@
         <tr><td>10. Redesign built</td><td>New home, online pop-up, rounds picker, fight screen, champion screen and camera note. Blue moved to the left.</td><td>Easier to start, clearer to read, closer to the style research.</td></tr>
         <tr><td>11. Playtest fixes</td><td>Calibration moved to live camera cards on the home screen, with hand-cropped photos used everywhere. Scissors with the back of the hand fixed. Centered champion with a crying loser off to the side. Gray hand dots and lines. Buttons press in with a click. Visual options.</td><td>Home photos didn't work, final photos showed the wrong area, scissors misread, and the eye icon was meant for accessibility.</td></tr>
         <tr><td>12. Color vision, intro glow, attack arrow</td><td>Color-vision palettes with corner shapes, a full glow around each half as its corner is announced, a bouncing "GO ATTACK RED!" arrow, background music and a credits tab.</td><td>Red vs. blue shouldn't be the only way to tell the corners apart, and the big moments needed more punch.</td></tr>
+        <tr><td>13. The chase</td><td>After a win, the winner's object chases the loser's around the ring: scissors leave a snip trail, rock rolls and shakes the screen, paper flutters in on the wind. 1 time in 3 the loser escapes, and the round doesn't count.</td><td>Add suspense to every win, and a comeback chance for the loser.</td></tr>
+        <tr><td>14. FINISH THEM! + tournaments</td><td>The freeze and reach-over attack now only happen on the match-winning round, announced with "FINISH THEM!" like a fighting game finisher; other catches just score the point. A tournament mode for 4, 8 or 12 players: hand photos one by one, a random bracket (12 players get 4 first-round byes), and a tournament champion. It works on one computer or on two connected computers, where fighters can sign up and fight from either one. The bracket shows each fighter's hand photo instead of a name.</td><td>Save the big payoff for the end of a match, and turn the game into a party game for bigger groups.</td></tr>
+        <tr><td>15. Two-computer tournaments + photo bracket</td><td>Fighters sign up and fight from either of two connected computers; same-computer matches share one camera while the other computer watches live. The bracket shows hand photos instead of player numbers.</td><td>Let two households run one tournament together, and show who's up by the photo they took.</td></tr>
+        <tr><td>16. No more byes</td><td>Tournament sizes changed from 4, 8, 12 to 4, 8, 16. Twelve players needed 4 first-round byes, which meant some people fought one fewer time.</td><td>Fairness: every fighter plays the same first round.</td></tr>
+        <tr><td>17. Responsive screen</td><td>The ring is always 720 units tall, and its width now follows the window's shape (960 to 1600 wide), so the cameras and screens fill tablets, laptops, phones held sideways and wide monitors instead of sitting between black bars. The canvas is drawn sharp at the window's real resolution. Narrow screens get shorter corner names, a smaller title and a resized sign-up strip and bracket panel.</td><td>Playtesters use all kinds of screens, and the black bars made the game feel small.</td></tr>
+        <tr><td>18. Three kinds of chase</td><td>After playtesting, the chase was too chaotic every time. Now only scissors do the wild zig-zag (with faster snips). Rock rolls in a straight line and still shakes the screen. Paper drifts slowly on the wind and lands on the rock, or misses and blows away. All three last the same time.</td><td>Old Flash games kept the chaos for special moments. Giving each weapon its own personality makes the chase readable, and scissors stay the craziest.</td></tr>
       </tbody>
     </table>
   </div>
@@ -380,8 +407,8 @@
   <ul>
     <li>Health bars that drop with each hit instead of a simple score</li>
     <li>A slow-motion KO replay of the final throw</li>
-    <li>Players type fighter names</li>
-    <li>A tournament mode for up to 8 people</li>
+    <li>Tournaments across three or more computers</li>
+    <li>Players type their own fighter names in tournaments</li>
     <li>Put items or faces over players' hands, like skins</li>
     <li>Train a custom ml5 neural network on my own throws instead of hand-written rules</li>
   </ul>
@@ -399,13 +426,79 @@
   </ul>
 
   <!-- ====================================================== -->
+  </div><!-- /panel-game -->
+
+  <!-- ====================================================== -->
+  <div role="tabpanel" id="panel-code" aria-labelledby="tab-code" hidden>
+
+  <h2 id="code">Reading the code</h2>
+  <p>After the game was working, I spent this week going back through the code to understand it myself: about 3,250 lines and 198 functions. These are my working notes as they are, without corrections. Some stickies are wrong, and I didn't include every function; that's part of the record of how I learned it.</p>
+
+  <h3 id="sorting">1 · Sorting every function</h3>
+  <p>First I went through the file and wrote each function on a sticky with what I thought it did and its line numbers, then sorted them into seven categories: UI, Input, State / Flow, Game Mechanics, Audio, Networking, and Settings / Data.</p>
+  <figure>
+    <a class="zoom" href="assets/process/miro-overview.png" target="_blank" rel="noopener"><img src="assets/process/miro-overview.png" alt="Miro board with sticky notes sorted into seven categories: UI, Input, Game Mechanics, State/Flow, Audio, Networking, Settings/data." loading="lazy"></a>
+    <figcaption>The whole Miro board.</figcaption>
+  </figure>
+  <div class="grid two tall">
+    <figure><a class="zoom" href="assets/process/miro-ui.jpg" target="_blank" rel="noopener"><img src="assets/process/miro-ui.jpg" alt="UI stickies" loading="lazy"></a><figcaption>UI</figcaption></figure>
+    <figure><a class="zoom" href="assets/process/miro-input.jpg" target="_blank" rel="noopener"><img src="assets/process/miro-input.jpg" alt="Input stickies" loading="lazy"></a><figcaption>Input</figcaption></figure>
+    <figure><a class="zoom" href="assets/process/miro-state-flow.jpg" target="_blank" rel="noopener"><img src="assets/process/miro-state-flow.jpg" alt="State and flow stickies" loading="lazy"></a><figcaption>State / Flow</figcaption></figure>
+    <figure><a class="zoom" href="assets/process/miro-game-mechanics.jpg" target="_blank" rel="noopener"><img src="assets/process/miro-game-mechanics.jpg" alt="Game mechanics stickies" loading="lazy"></a><figcaption>Game Mechanics</figcaption></figure>
+    <figure><a class="zoom" href="assets/process/miro-audio.jpg" target="_blank" rel="noopener"><img src="assets/process/miro-audio.jpg" alt="Audio stickies" loading="lazy"></a><figcaption>Audio</figcaption></figure>
+    <figure><a class="zoom" href="assets/process/miro-networking.jpg" target="_blank" rel="noopener"><img src="assets/process/miro-networking.jpg" alt="Networking stickies" loading="lazy"></a><figcaption>Networking</figcaption></figure>
+    <figure><a class="zoom" href="assets/process/miro-settings-data.jpg" target="_blank" rel="noopener"><img src="assets/process/miro-settings-data.jpg" alt="Settings and data stickies" loading="lazy"></a><figcaption>Settings / Data</figcaption></figure>
+  </div>
+
+  <h3 id="dissection">2 · Dissecting the gesture reader by hand</h3>
+  <p>Then I printed the three functions that turn a hand into rock, paper or scissors (<code>classifyHand</code>, <code>bendAngle</code> and <code>smoothGesture</code>), chained in the order they run, and translated them line by line in pencil, away from the screen.</p>
+  <figure>
+    <a class="zoom" href="assets/process/code-dissection-full.jpg" target="_blank" rel="noopener"><img src="assets/process/code-dissection.jpg" alt="Printed code for classifyHand, bendAngle and smoothGesture, covered in handwritten notes and arrows explaining each line." loading="lazy"></a>
+    <figcaption>My annotated printout. Open it full size to read the handwriting.</figcaption>
+  </figure>
+
+  <!-- MORE TO COME: dictated reflection on this week's process -->
+
+  </div><!-- /panel-code -->
+
   <section class="play" id="play">
     <h2>PLAY THROW HANDS</h2>
     <p>Allow camera access, hold a hand up in your corner's card, then pick LOCAL or ONLINE. Works best on a laptop or desktop with a webcam.</p>
-    <a class="btn" href="game/">LET'S THROW HANDS!</a>
+    <a class="btn" href="game/index.html">LET'S THROW HANDS!</a>
     <span class="url">https://ianrux.github.io/IxD-CP1-Fall2026/week12/homework/game/</span>
   </section>
 
 </main>
+<script>
+  // Two tabs: "The game" and "Reading the code". Links to #code (or anything inside it) open the second tab.
+  (function () {
+    const tabs = [...document.querySelectorAll('[role="tab"]')];
+    function show(tab, focus) {
+      tabs.forEach((t) => {
+        const on = t === tab;
+        t.setAttribute('aria-selected', on);
+        t.tabIndex = on ? 0 : -1;
+        document.getElementById(t.getAttribute('aria-controls')).hidden = !on;
+      });
+      if (focus) tab.focus();
+    }
+    tabs.forEach((t, i) => {
+      t.addEventListener('click', () => { show(t); history.replaceState(null, '', t.id === 'tab-code' ? '#code' : location.pathname); });
+      t.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+          const n = tabs[(i + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length];
+          show(n, true);
+        }
+      });
+    });
+    function fromHash() {
+      const el = location.hash && document.getElementById(location.hash.slice(1));
+      const panel = el && el.closest('[role="tabpanel"]');
+      if (panel) { show(document.getElementById(panel.getAttribute('aria-labelledby'))); el.scrollIntoView(); }
+    }
+    window.addEventListener('hashchange', fromHash);
+    fromHash();
+  })();
+</script>
 </body>
 </html>
