@@ -18,7 +18,7 @@
     html, body { margin: 0; padding: 0; height: 100%; background: #1B1F3B; color: #1B1F3B; font-family: Nunito, system-ui, sans-serif;
                  overscroll-behavior: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; overflow: hidden; }
     body { display: flex; align-items: center; justify-content: center; }
-    /* the ring's width follows the window's shape; sketch.js sizes the canvas to fill the window */
+    /* the ring's width follows the window's shape; main.js sizes the canvas to fill the window */
     canvas { display: block; touch-action: none; }
 
     /* ---------- pop-ups ---------- */
@@ -34,7 +34,7 @@
     .btn { display: inline-flex; align-items: center; justify-content: center; height: 58px; padding: 0 24px; border: 4px solid #1B1F3B; border-radius: 14px;
            box-shadow: 0 5px 0 #1B1F3B; cursor: pointer; font: 26px 'Luckiest Guy', sans-serif; color: #fff; }
     :root { --red: #E8232E; --blue: #2F7BFF; --red-ink: #D0202E; --blue-ink: #1F5FD6; --red-fg: #fff; --blue-fg: #fff; }
-    /* corner colors follow the color-vision setting (set from sketch.js) */
+    /* corner colors follow the color-vision setting (set from main.js) */
     .btn.red { background: linear-gradient(180deg, rgba(255,255,255,.35) 0%, rgba(255,255,255,0) 55%, rgba(0,0,0,.18) 100%), var(--red); color: var(--red-fg); }
     .btn.blue { background: linear-gradient(180deg, rgba(255,255,255,.35) 0%, rgba(255,255,255,0) 55%, rgba(0,0,0,.18) 100%), var(--blue); color: var(--blue-fg); }
     .opt input[type=radio] { width: 24px; height: 24px; }
@@ -167,6 +167,15 @@
     </div>
   </div>
 
-  <script src="sketch.js"></script>
+  <!-- the game, split by section: config first, main last -->
+  <script src="js/config.js"></script>
+  <script src="js/network.js"></script>
+  <script src="js/hands.js"></script>
+  <script src="js/game.js"></script>
+  <script src="js/attacks.js"></script>
+  <script src="js/screens.js"></script>
+  <script src="js/tournament.js"></script>
+  <script src="js/effects.js"></script>
+  <script src="js/main.js"></script>
 </body>
 </html>
